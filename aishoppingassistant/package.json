@@ -9,22 +9,9 @@
     "preview": "vite preview",
     "server": "node server.js",
     "start": "node server.js",
-    "seed": "node server/config/seed.js",
-    "test": "node server/test-inprocess.js"
+    "embed": "node server/ai/embeddings.js",
+    "eval:retrieval": "node server/ai/eval/runEval.js"
   },
-  "keywords": [
-    "react",
-    "vite",
-    "ecommerce",
-    "ai-shopping",
-    "tailwindcss",
-    "mongodb",
-    "mongoose",
-    "express",
-    "jwt",
-    "bcrypt",
-    "multer"
-  ],
   "keywords": [
     "react",
     "vite",
@@ -35,6 +22,7 @@
   "author": "ShopAI Team",
   "license": "ISC",
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "axios": "^1.8.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
