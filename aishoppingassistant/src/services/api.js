@@ -1,58 +1,94 @@
-import axios from 'axios';
+﻿import axios from 'axios';
 import { INITIAL_PRODUCTS } from '../data/products';
 
-// Create Axios Instance with default configuration
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api',
-  timeout: 4000,
-  headers: {
-    'Content-Type': 'application/json',
-  }
+  baseURL: BASE_URL,
+  timeout: 6000,
+  headers: { 'Content-Type': 'application/json' },
 });
 
-// Request Interceptor: Log outgoing requests & simulate auth token headers
-api.interceptors.request.use(
-  (config) => {
-    // console.log(`[Axios Request] ${config.method?.toUpperCase()} ${config.url}`);
-    const token = localStorage.getItem('shopai_auth_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => {
-    return Promise.reject(error);
-  }
-);
+export const authApi = axios.create({
+  baseURL: BASE_URL,
+  timeout: 6000,
+  headers: { 'Content-Type': 'application/json' },
+});
 
-// Response Interceptor: Handle errors globally
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    console.warn('[Axios API Notice] Backend endpoint not reachable, switching seamlessly to local client dataset:', error.message);
-    return Promise.reject(error);
+const attachToken = (config) => {
+  const adminToken = localStorage.getItem('shopai_admin_token');
+  const userToken = localStorage.getItem('shopai_auth_token');
+  const token = adminToken || userToken;
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-);
+  return config;
+};
 
-/**
- * Fetch all products with filtering, search and sorting
- */
+api.interceptors.request.use(attachToken, (error) => Promise.reject(error));
+authApi.interceptors.request.use(attachToken, (error) => Promise.reject(error));
+
+const handleUnauthorized = (error) => {
+  if (error.response?.status === 401) {
+    localStorage.removeItem('shopai_auth_token');
+    localStorage.removeItem('shopai_user');
+    window.dispatchEvent(new CustomEvent('shopai:unauthorized'));
+  }
+  return Promise.reject(error);
+};
+
+api.interceptors.response.use((res) => res, handleUnauthorized);
+authApi.interceptors.response.use((res) => res, handleUnauthorized);
+
+export async function registerUserAPI({ name, email, password }) {
+  const response = await authApi.post('/auth/register', { name, email, password });
+  return response.data;
+}
+
+export async function loginUserAPI({ email, password }) {
+  const response = await authApi.post('/auth/login', { email, password });
+  return response.data;
+}
+
+export async function getMeAPI() {
+  const response = await authApi.get('/auth/me');
+  return response.data;
+}
+
+export async function uploadProductImageAPI(file, onProgress) {
+  const formData = new FormData();
+  formData.append('productImage', file);
+
+  const response = await authApi.post('/upload/product-image', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    onUploadProgress: (progressEvent) => {
+      if (onProgress && progressEvent.total) {
+        const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+        onProgress(percent);
+      }
+    },
+  });
+
+  return response.data;
+}
+
+export async function listUploadedFilesAPI() {
+  const response = await authApi.get('/upload/files');
+  return response.data;
+}
+
 export async function fetchProductsFromAPI(params = {}) {
   try {
     const response = await api.get('/products', { params });
     return response.data;
   } catch (err) {
-    // Client-side fallback simulation with a realistic 300ms network delay
     await new Promise((resolve) => setTimeout(resolve, 300));
 
     let items = [...INITIAL_PRODUCTS];
 
     if (params.category && params.category !== 'all') {
-      items = items.filter(
-        (p) => p.category.toLowerCase() === params.category.toLowerCase()
-      );
+      items = items.filter((p) => p.category.toLowerCase() === params.category.toLowerCase());
     }
-
     if (params.search && params.search.trim()) {
       const q = params.search.toLowerCase().trim();
       items = items.filter(
@@ -62,70 +98,54 @@ export async function fetchProductsFromAPI(params = {}) {
           p.category.toLowerCase().includes(q)
       );
     }
+    if (params.minPrice) items = items.filter((p) => p.price >= Number(params.minPrice));
+    if (params.maxPrice) items = items.filter((p) => p.price <= Number(params.maxPrice));
+    if (params.minRating) items = items.filter((p) => p.rating >= Number(params.minRating));
+    if (params.inStockOnly) items = items.filter((p) => p.inStock);
 
-    if (params.minPrice) {
-      items = items.filter((p) => p.price >= Number(params.minPrice));
-    }
+    if (params.sort === 'price-low') items.sort((a, b) => a.price - b.price);
+    else if (params.sort === 'price-high') items.sort((a, b) => b.price - a.price);
+    else if (params.sort === 'rating') items.sort((a, b) => b.rating - a.rating);
+    else if (params.sort === 'newest') items.sort((a, b) => b.id - a.id);
 
-    if (params.maxPrice) {
-      items = items.filter((p) => p.price <= Number(params.maxPrice));
-    }
-
-    if (params.minRating) {
-      items = items.filter((p) => p.rating >= Number(params.minRating));
-    }
-
-    if (params.inStockOnly) {
-      items = items.filter((p) => p.inStock);
-    }
-
-    // Sorting
-    if (params.sort === 'price-low') {
-      items.sort((a, b) => a.price - b.price);
-    } else if (params.sort === 'price-high') {
-      items.sort((a, b) => b.price - a.price);
-    } else if (params.sort === 'rating') {
-      items.sort((a, b) => b.rating - a.rating);
-    } else if (params.sort === 'newest') {
-      items.sort((a, b) => b.id - a.id);
-    }
-
-    return {
-      success: true,
-      count: items.length,
-      data: items,
-      source: 'client_store'
-    };
+    return { success: true, count: items.length, data: items, source: 'client_store' };
   }
 }
 
-/**
- * Fetch a single product by ID
- */
 export async function fetchProductByIdFromAPI(id) {
   try {
     const response = await api.get(`/products/${id}`);
     return response.data;
   } catch (err) {
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    let product = INITIAL_PRODUCTS.find((p) => p.id === Number(id));
+    const product = INITIAL_PRODUCTS.find((item) => item.id === Number(id) || item.id === id);
     if (!product) {
-      try {
-        const custom = JSON.parse(localStorage.getItem('shopai_custom_products') || '[]');
-        product = custom.find((p) => p.id === Number(id));
-      } catch (e) {
-        // ignore
-      }
+      return { success: false, message: 'Product not found' };
     }
-    if (!product) {
-      throw new Error('Product not found');
-    }
-    return {
-      success: true,
-      data: product,
-      source: 'client_store'
-    };
+    return { success: true, data: product, source: 'client_store' };
   }
 }
 
-export default api;
+export async function createProductAPI(productPayload) {
+  const response = await api.post('/products', productPayload);
+  return response.data;
+}
+
+export async function updateProductAPI(id, productPayload) {
+  const response = await api.put(`/products/${id}`, productPayload);
+  return response.data;
+}
+
+export async function deleteProductAPI(id) {
+  const response = await api.delete(`/products/${id}`);
+  return response.data;
+}
+
+export async function fetchOrdersFromAPI() {
+  const response = await api.get('/orders');
+  return response.data;
+}
+
+export async function createOrderAPI(orderPayload) {
+  const response = await api.post('/orders', orderPayload);
+  return response.data;
+}

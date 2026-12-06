@@ -1,37 +1,76 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+﻿import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { jwtDecode } from 'jwt-decode';
 import { useNotification } from './NotificationContext';
+import { loginUserAPI, registerUserAPI, getMeAPI } from '../services/api';
 
 const AuthContext = createContext(null);
 
-const DEMO_USER = {
-  id: 'usr_demo',
-  name: 'Alex Johnson',
-  email: 'alex@example.com',
-  phone: '+91 98765 43210',
-  address: {
-    street: '42 Orchid Blossom Road, Tech Park Avenue',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    pincode: '560100'
+const TOKEN_KEY = 'shopai_auth_token';
+const USER_KEY = 'shopai_user';
+const ADMIN_TOKEN_KEY = 'shopai_admin_token';
+const ADMIN_USER_KEY = 'shopai_admin_user';
+const GUEST_KEY = 'shopai_is_guest';
+
+function isTokenExpired(token) {
+  try {
+    const decoded = jwtDecode(token);
+    return decoded.exp * 1000 < Date.now();
+  } catch {
+    return true;
   }
-};
+}
+
+function getStoredToken() {
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (!token || isTokenExpired(token)) {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    return null;
+  }
+  return token;
+}
+
+function getStoredAdminToken() {
+  const token = localStorage.getItem(ADMIN_TOKEN_KEY);
+  if (!token || isTokenExpired(token)) {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    localStorage.removeItem(ADMIN_USER_KEY);
+    return null;
+  }
+  return token;
+}
 
 export function AuthProvider({ children }) {
   const { showToast, triggerMobilePush } = useNotification();
-  
-  // View mode: 'customer' | 'admin'
-  const [viewRole, setViewRole] = useState(() => {
-    try {
-      return localStorage.getItem('shopai_view_role') || 'customer';
-    } catch {
-      return 'customer';
-    }
-  });
 
   const [currentUser, setCurrentUser] = useState(() => {
     try {
-      const saved = localStorage.getItem('shopai_user');
+      const isGuestStored = sessionStorage.getItem(GUEST_KEY);
+      if (isGuestStored === 'true') {
+        return { id: 'guest_user', name: 'Guest Explorer', role: 'guest', isGuest: true };
+      }
+
+      const token = getStoredToken();
+      if (!token) return null;
+
+      const saved = localStorage.getItem(USER_KEY);
       return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [adminUser, setAdminUser] = useState(() => {
+    try {
+      const token = getStoredAdminToken();
+      if (!token) return null;
+
+      const saved = localStorage.getItem(ADMIN_USER_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return parsed?.role === 'admin' ? parsed : null;
+      }
+      return null;
     } catch {
       return null;
     }
@@ -41,7 +80,7 @@ export function AuthProvider({ children }) {
     try {
       const saved = localStorage.getItem('shopai_orders');
       if (saved) return JSON.parse(saved);
-      // Pre-seed a sample order for demonstration
+
       return [
         {
           id: 'ORD-894210',
@@ -51,12 +90,12 @@ export function AuthProvider({ children }) {
           items: [
             {
               id: 4,
-              name: "AeroBeat Headphones",
+              name: 'AeroBeat Headphones',
               price: 2499,
               quantity: 1,
-              category: "Electronics",
-              image: "/images/aerobeat.jpg"
-            }
+              category: 'Electronics',
+              image: '/images/aerobeat.jpg',
+            },
           ],
           shippingAddress: {
             fullName: 'Alex Johnson',
@@ -64,10 +103,10 @@ export function AuthProvider({ children }) {
             street: '42 Orchid Blossom Road',
             city: 'Bengaluru',
             state: 'Karnataka',
-            pincode: '560100'
+            pincode: '560100',
           },
-          paymentMethod: 'UPI'
-        }
+          paymentMethod: 'UPI',
+        },
       ];
     } catch {
       return [];
@@ -75,174 +114,224 @@ export function AuthProvider({ children }) {
   });
 
   useEffect(() => {
-    localStorage.setItem('shopai_view_role', viewRole);
-  }, [viewRole]);
-
-  useEffect(() => {
-    if (currentUser) {
-      localStorage.setItem('shopai_user', JSON.stringify(currentUser));
-    } else {
-      localStorage.removeItem('shopai_user');
-    }
-  }, [currentUser]);
-
-  useEffect(() => {
     localStorage.setItem('shopai_orders', JSON.stringify(orders));
   }, [orders]);
 
-  const toggleViewRole = () => {
-    const nextRole = viewRole === 'customer' ? 'admin' : 'customer';
-    setViewRole(nextRole);
-    showToast(
-      nextRole === 'admin'
-        ? 'Switched to Admin / Seller Portal ⚙️ You can now register and sell products.'
-        : 'Switched to Customer Storefront 🛍️ You can now browse and purchase pieces.',
-      'info'
-    );
-  };
+  const isGuest = Boolean(currentUser?.isGuest || currentUser?.role === 'guest');
+  const isAuthenticated = Boolean(currentUser && !isGuest);
+  const isAdmin = Boolean((adminUser && adminUser.role === 'admin') || (currentUser && currentUser.role === 'admin'));
+  const viewRole = isAdmin ? 'admin' : 'customer';
 
-  const login = (email, password) => {
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (!isGuest) {
+        setCurrentUser(null);
+        showToast('Your session has expired. Please log in again.', 'warning');
+      }
+    };
+
+    window.addEventListener('shopai:unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('shopai:unauthorized', handleUnauthorized);
+  }, [showToast, isGuest]);
+
+  useEffect(() => {
+    if (isGuest || !getStoredToken()) return undefined;
+
+    let active = true;
+    getMeAPI()
+      .then(({ user }) => {
+        if (active && user) {
+          localStorage.setItem(USER_KEY, JSON.stringify(user));
+          setCurrentUser(user);
+        }
+      })
+      .catch((error) => {
+        if (error.response?.status !== 401) {
+          console.error('[Auth] Could not verify the saved session:', error);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isGuest]);
+
+  const continueAsGuest = useCallback(() => {
+    sessionStorage.setItem(GUEST_KEY, 'true');
+    const guestObj = { id: 'guest_' + Date.now(), name: 'Guest Explorer', role: 'guest', isGuest: true };
+    setCurrentUser(guestObj);
+    showToast('Browsing catalog as Guest. Sign in when ready to view full details or purchase! ✨', 'info');
+    return guestObj;
+  }, [showToast]);
+
+  const login = useCallback(async (email, password) => {
     if (!email || !password) {
-      showToast('Please enter both email and password', 'error');
+      showToast('Please enter both email and password.', 'error');
       return false;
     }
 
-    const users = JSON.parse(localStorage.getItem('shopai_registered_users') || '[]');
-    const existing = users.find(u => u.email.toLowerCase() === email.toLowerCase());
+    try {
+      const data = await loginUserAPI({ email, password });
 
-    if (existing) {
-      if (existing.password === password) {
-        setCurrentUser(existing);
-        showToast(`Welcome back, ${existing.name}! ✨`, 'success');
+      if (data.success) {
+        sessionStorage.removeItem(GUEST_KEY);
+        localStorage.setItem(TOKEN_KEY, data.token);
+        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        setCurrentUser(data.user);
+
+        if (data.user.role === 'admin') {
+          localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+          localStorage.setItem(ADMIN_USER_KEY, JSON.stringify(data.user));
+          setAdminUser(data.user);
+        }
+
+        showToast(`Welcome back, ${data.user.name}! ✨`, 'success');
         return true;
-      } else {
-        showToast('Incorrect password. Please try again.', 'error');
-        return false;
       }
-    } else if (email.toLowerCase() === 'alex@example.com' && password === 'password123') {
-      setCurrentUser(DEMO_USER);
-      showToast('Logged in as Demo User Alex! 🎉', 'success');
-      return true;
-    } else {
-      const newUser = {
-        id: 'usr_' + Date.now(),
-        name: email.split('@')[0],
-        email,
-        phone: '+91 98765 43210',
-        address: DEMO_USER.address
-      };
-      setCurrentUser(newUser);
-      showToast(`Welcome to ShopAI, ${newUser.name}!`, 'success');
-      return true;
+      return false;
+    } catch (error) {
+      const message = error.response?.data?.message || 'Login failed. Please verify your credentials.';
+      showToast(message, 'error');
+      return false;
     }
-  };
+  }, [showToast]);
 
-  const register = (name, email, password) => {
+  const register = useCallback(async (name, email, password) => {
     if (!name || !email || !password) {
       showToast('Please complete all required fields.', 'error');
       return false;
     }
-    if (password.length < 6) {
-      showToast('Password must be at least 6 characters long.', 'warning');
-      return false;
-    }
 
-    const users = JSON.parse(localStorage.getItem('shopai_registered_users') || '[]');
-    if (users.some(u => u.email.toLowerCase() === email.toLowerCase())) {
-      showToast('An account with this email already exists.', 'error');
-      return false;
-    }
+    try {
+      const data = await registerUserAPI({ name, email, password });
 
-    const newUser = {
-      id: 'usr_' + Date.now(),
-      name,
-      email,
-      password,
-      phone: '+91 98765 43210',
-      address: {
-        street: '12 Cyber Way, Silicon Crescent',
-        city: 'Mumbai',
-        state: 'Maharashtra',
-        pincode: '400001'
+      if (data.success) {
+        sessionStorage.removeItem(GUEST_KEY);
+        localStorage.setItem(TOKEN_KEY, data.token);
+        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        setCurrentUser(data.user);
+        showToast('Account created successfully! Welcome to ShopAI 🚀', 'success');
+        return true;
       }
-    };
+      return false;
+    } catch (error) {
+      const message = error.response?.data?.message || 'Registration failed. Please try again.';
+      showToast(message, 'error');
+      return false;
+    }
+  }, [showToast]);
 
-    users.push(newUser);
-    localStorage.setItem('shopai_registered_users', JSON.stringify(users));
-    setCurrentUser(newUser);
-    showToast('Account registered successfully! Welcome aboard 🚀', 'success');
-    return true;
-  };
+  const adminLogin = useCallback(async (email, password) => {
+    if (!email || !password) {
+      showToast('Please provide both administrator email and security password.', 'error');
+      return { success: false, message: 'Please enter both administrator credentials.' };
+    }
 
-  const logout = () => {
+    try {
+      const data = await loginUserAPI({ email, password });
+
+      if (data.success) {
+        if (data.user.role !== 'admin') {
+          const errMessage = 'Access Forbidden: Customer credentials are not authorized for Administrator Portal.';
+          showToast(errMessage, 'error');
+          return { success: false, message: errMessage };
+        }
+
+        localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
+        localStorage.setItem(ADMIN_USER_KEY, JSON.stringify(data.user));
+        setAdminUser(data.user);
+        showToast(`Welcome to Atelier Merchant Portal, ${data.user.name}! ⚙️`, 'success');
+        return { success: true, user: data.user };
+      }
+      return { success: false, message: data.message || 'Invalid credentials.' };
+    } catch (error) {
+      const message = error.response?.data?.message || 'Administrator authentication failed.';
+      showToast(message, 'error');
+      return { success: false, message };
+    }
+  }, [showToast]);
+
+  const adminLogout = useCallback(() => {
+    localStorage.removeItem(ADMIN_TOKEN_KEY);
+    localStorage.removeItem(ADMIN_USER_KEY);
+    setAdminUser(null);
+    showToast('Administrator logged out successfully.', 'info');
+  }, [showToast]);
+
+  const logout = useCallback(() => {
+    sessionStorage.removeItem(GUEST_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
     setCurrentUser(null);
     showToast('You have been logged out.', 'info');
-  };
+  }, [showToast]);
 
-  const updateProfile = (data) => {
-    setCurrentUser(prev => ({
-      ...prev,
-      ...data
-    }));
-    showToast('Profile information updated successfully.', 'success');
-  };
+  const updateProfile = useCallback((data) => {
+    setCurrentUser((prev) => {
+      const updated = { ...prev, ...data };
+      localStorage.setItem(USER_KEY, JSON.stringify(updated));
+      return updated;
+    });
+    showToast('Profile updated successfully.', 'success');
+  }, [showToast]);
 
-  const placeOrder = (orderDetails) => {
+  const placeOrder = useCallback((orderDetails) => {
     const newOrder = {
       id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
       createdAt: new Date().toISOString(),
       status: 'Confirmed',
       estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-      ...orderDetails
+      ...orderDetails,
     };
 
-    setOrders(prev => [newOrder, ...prev]);
+    setOrders((prev) => [newOrder, ...prev]);
 
-    // Zomato/Swiggy style smartphone push notification
     triggerMobilePush({
       title: `🛵 Order ${newOrder.id} Placed!`,
-      message: `Your payment of ₹${newOrder.totalAmount} was successful. Our atelier is packing your ${newOrder.items.length} item(s)!`,
+      message: `Your order of ₹${newOrder.totalAmount} was placed successfully. Preparing dispatch!`,
       type: 'order',
       link: '/orders',
-      badgeText: 'Order Tracking'
+      badgeText: 'Order Tracking',
     });
 
     return newOrder;
-  };
+  }, [triggerMobilePush]);
 
-  // Admin function: Update order shipment status
-  const updateOrderStatus = (orderId, newStatus) => {
-    setOrders(prev =>
-      prev.map(ord => ord.id === orderId ? { ...ord, status: newStatus } : ord)
+  const updateOrderStatus = useCallback((orderId, newStatus) => {
+    setOrders((prev) =>
+      prev.map((ord) => (ord.id === orderId ? { ...ord, status: newStatus } : ord))
     );
 
-    // Trigger Swiggy/Zomato style phone push notification
     triggerMobilePush({
       title: `🛵 Shipment Milestone: ${newStatus}`,
       message: `Order #${orderId} is now ${newStatus}! Tap to track live shipment.`,
       type: 'order',
       link: '/orders',
-      badgeText: 'Live Tracking'
+      badgeText: 'Live Tracking',
     });
 
-    showToast(`Order #${orderId} status updated to ${newStatus}! Customer notified.`, 'success');
-  };
+    showToast(`Order #${orderId} status updated to ${newStatus}!`, 'success');
+  }, [showToast, triggerMobilePush]);
 
   return (
     <AuthContext.Provider
       value={{
         currentUser,
-        isAuthenticated: !!currentUser,
+        adminUser,
+        isAuthenticated,
+        isGuest,
+        isAdmin,
         viewRole,
-        setViewRole,
-        toggleViewRole,
+        continueAsGuest,
         login,
         register,
         logout,
+        adminLogin,
+        adminLogout,
         updateProfile,
         orders,
         placeOrder,
-        updateOrderStatus
+        updateOrderStatus,
       }}
     >
       {children}

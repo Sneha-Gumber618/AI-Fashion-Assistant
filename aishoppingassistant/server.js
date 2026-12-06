@@ -1,321 +1,209 @@
-/**
- * ShopAI Backend Server - Node.js HTTP Module Implementation
- * Meets syllabus items:
- * - Lab 9: Path, File System, Events, Buffers, Streams, EventEmitter
- * - Lab 10: HTTP Module, Request-Response Lifecycle, Routing, Query Parameters, JSON responses
- * - Topics 49-54: Event Loop, Non-blocking I/O, Error Handling, Environment Variables
- */
-
-import http from 'http';
-import url from 'url';
+﻿import express from 'express';
+import cors from 'cors';
 import path from 'path';
 import fs from 'fs';
 import { EventEmitter } from 'events';
 import { fileURLToPath } from 'url';
+import dotenv from 'dotenv';
+import mongoose from 'mongoose';
+
+import { connectDatabase, isDatabaseConnected } from './server/config/database.js';
+
+// Import Modular Routers
+import authRoutes from './server/routes/auth.routes.js';
+import productRoutes from './server/routes/product.routes.js';
+import orderRoutes from './server/routes/order.routes.js';
+import uploadRoutes from './server/routes/upload.routes.js';
+
+dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// 1. Initialize EventEmitter for logging and analytics
+const app = express();
+
 class StoreEventEmitter extends EventEmitter {}
-const storeEvents = new StoreEventEmitter();
+export const storeEvents = new StoreEventEmitter();
 
 storeEvents.on('order:created', (order) => {
-  console.log(`[EVENT] Order received: ${order.id} | Amount: ₹${order.totalAmount} | Time: ${new Date().toISOString()}`);
+  console.log(`[EVENT] 📦 Order placed: ${order.orderId || order.id} | Amount: ₹${order.totalAmount} | ${new Date().toISOString()}`);
 });
 
 storeEvents.on('product:queried', (query) => {
-  console.log(`[EVENT] Search query received: "${query}"`);
+  console.log(`[EVENT] 🔍 Search query: "${query}"`);
 });
 
-// 2. Load product dataset using fs and Path modules
-const productsFilePath = path.join(__dirname, 'src', 'data', 'products.js');
+storeEvents.on('user:registered', (email) => {
+  console.log(`[EVENT] 👤 User registered: ${email}`);
+});
 
-// Mock memory dataset
-const products = [
-  {
-    id: 1,
-    name: "SunShield SPF 50",
-    category: "Skincare",
-    price: 449,
-    originalPrice: 649,
-    rating: 4.6,
-    reviewsCount: 128,
-    badge: "Bestseller",
-    image: "/images/sunshield.jpg",
-    description: "Lightweight, non-greasy broad-spectrum sunscreen engineered for daily protection. Zero white cast."
-  },
-  {
-    id: 2,
-    name: "DermaGuard SPF 50",
-    category: "Skincare",
-    price: 399,
-    originalPrice: 599,
-    rating: 4.4,
-    reviewsCount: 95,
-    badge: "Budget Choice",
-    image: "https://images.unsplash.com/photo-1556228720-195a672e8a03?w=800&auto=format&fit=crop&q=80",
-    description: "Soothing mineral sunscreen with aloe vera extracts. Ideal for sensitive skin."
-  },
-  {
-    id: 3,
-    name: "GlowClean Face Wash",
-    category: "Skincare",
-    price: 299,
-    originalPrice: 449,
-    rating: 4.7,
-    reviewsCount: 210,
-    badge: "Top Rated",
-    image: "https://images.unsplash.com/photo-1571781926291-c477ebfd024b?w=800&auto=format&fit=crop&q=80",
-    description: "Deep cleansing facial foam infused with Salicylic Acid and Vitamin C."
-  },
-  {
-    id: 4,
-    name: "AeroBeat Headphones",
-    category: "Electronics",
-    price: 2499,
-    originalPrice: 4999,
-    rating: 4.8,
-    reviewsCount: 340,
-    badge: "Trending",
-    image: "/images/aerobeat.jpg",
-    description: "Immersive over-ear headphones with Active Noise Cancellation and 40-hour battery life."
-  },
-  {
-    id: 5,
-    name: "CodePro Keyboard",
-    category: "Electronics",
-    price: 3899,
-    originalPrice: 5999,
-    rating: 4.9,
-    reviewsCount: 512,
-    badge: "Editor's Choice",
-    image: "/images/codepro.jpg",
-    description: "Tactile mechanical keyboard with hot-swappable switches and PBT keycaps."
-  },
-  {
-    id: 6,
-    name: "PixelView 27 Monitor",
-    category: "Electronics",
-    price: 14999,
-    originalPrice: 19999,
-    rating: 4.7,
-    reviewsCount: 88,
-    badge: "High Performance",
-    image: "https://images.unsplash.com/photo-1527443224154-c4a3942d3acf?w=800&auto=format&fit=crop&q=80",
-    description: "Crisp 27-inch Quad HD IPS display with 165Hz refresh rate and 99% sRGB."
-  },
-  {
-    id: 7,
-    name: "UrbanStep Sneakers",
-    category: "Fashion",
-    price: 1899,
-    originalPrice: 2999,
-    rating: 4.5,
-    reviewsCount: 176,
-    badge: "Popular",
-    image: "/images/urbanstep.jpg",
-    description: "Lifestyle sneakers designed with breathable mesh uppers and cloud-cushioned soles."
-  },
-  {
-    id: 8,
-    name: "Classic Overshirt",
-    category: "Fashion",
-    price: 1299,
-    originalPrice: 2199,
-    rating: 4.3,
-    reviewsCount: 64,
-    badge: "New Arrival",
-    image: "https://images.unsplash.com/photo-1591047139829-d91aecb6caea?w=800&auto=format&fit=crop&q=80",
-    description: "Versatile heavy-cotton utility overshirt featuring dual flap pockets."
-  },
-  {
-    id: 9,
-    name: "Flex Backpack",
-    category: "Fashion",
-    price: 999,
-    originalPrice: 1799,
-    rating: 4.6,
-    reviewsCount: 142,
-    badge: "Best Value",
-    image: "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?w=800&auto=format&fit=crop&q=80",
-    description: "Water-resistant commuter laptop backpack with padded 15.6 inch compartment."
-  },
-  {
-    id: 10,
-    name: "BrewMate Coffee Maker",
-    category: "Home",
-    price: 2799,
-    originalPrice: 3999,
-    rating: 4.8,
-    reviewsCount: 230,
-    badge: "Top Seller",
-    image: "/images/brewmate.jpg",
-    description: "Programmable drip coffee maker with high-temp extraction and keep-warm plate."
-  },
-  {
-    id: 11,
-    name: "AirPure Mini Purifier",
-    category: "Home",
-    price: 1599,
-    originalPrice: 2499,
-    rating: 4.4,
-    reviewsCount: 89,
-    badge: "Essential",
-    image: "https://images.unsplash.com/photo-1585771724684-38269d6639fd?w=800&auto=format&fit=crop&q=80",
-    description: "Compact True HEPA desktop air purifier for removing dust and odors."
-  },
-  {
-    id: 12,
-    name: "GlowDesk LED Lamp",
-    category: "Home",
-    price: 849,
-    originalPrice: 1499,
-    rating: 4.6,
-    reviewsCount: 115,
-    badge: "Smart Light",
-    image: "https://images.unsplash.com/photo-1507473885765-e6ed057f782c?w=800&auto=format&fit=crop&q=80",
-    description: "Eye-caring touch LED desk lamp with 5 color temperatures and wireless charger."
-  }
-];
+const allowedOrigins = new Set([
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://localhost:3000',
+  'http://localhost:4173',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5000',
+]);
 
-let ordersDb = [];
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
 
-// Helper to set CORS and JSON headers
-function sendJson(res, statusCode, data) {
-  res.writeHead(statusCode, {
-    'Content-Type': 'application/json',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-  });
-  res.end(JSON.stringify(data));
+      const requestOrigin = new URL(origin);
+      const isLocalViteOrigin =
+        requestOrigin.protocol === 'http:' &&
+        (requestOrigin.hostname === 'localhost' || requestOrigin.hostname === '127.0.0.1') &&
+        Number(requestOrigin.port) >= 5173 &&
+        Number(requestOrigin.port) <= 5199;
+
+      callback(null, isLocalViteOrigin);
+    },
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true,
+  })
+);
+
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+app.use((req, res, next) => {
+  console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
+  next();
+});
+
+const uploadsPath = path.join(__dirname, 'public', 'uploads');
+if (!fs.existsSync(uploadsPath)) {
+  fs.mkdirSync(uploadsPath, { recursive: true });
+}
+app.use('/uploads', express.static(uploadsPath));
+
+const distPath = path.join(__dirname, 'dist');
+if (fs.existsSync(distPath)) {
+  app.use(express.static(distPath));
 }
 
-// 3. Create HTTP Server
-const server = http.createServer((req, res) => {
-  // CORS Preflight Handler
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
-    });
-    res.end();
-    return;
-  }
+app.get('/api/health', (req, res) => {
+  const dbConnected = isDatabaseConnected();
+  res.status(200).json({
+    status: dbConnected ? 'healthy' : 'degraded',
+    database: dbConnected ? 'connected (MongoDB)' : 'fallback mode (local store)',
+    server: 'ShopAI Express Server',
+    uptime: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+    techStack: {
+      '1_database': 'MongoDB + Mongoose',
+      '2_backend': 'NodeJS + ExpressJS',
+      '3_authentication': 'Bcrypt password hashing + RegEx validation',
+      '4_tokens': 'JWT (JSON Web Tokens)',
+      '5_uploads': 'Multer multipart/form-data',
+      '6_frontend': 'React JS (Vite + Tailwind CSS)',
+    },
+    demoAccounts: {
+      customer: { email: 'demo@shopai.com', password: 'Demo@1234' },
+      admin: { email: 'admin@shopai.com', password: 'Admin@1234' },
+    },
+  });
+});
 
-  const parsedUrl = url.parse(req.url, true);
-  const pathname = parsedUrl.pathname;
-  const query = parsedUrl.query;
+app.use('/api/auth', authRoutes);
+app.use('/api/products', productRoutes);
+app.use('/api/orders', orderRoutes);
+app.use('/api/upload', uploadRoutes);
 
-  // ROUTE: Health Check
-  if (pathname === '/api/health' && req.method === 'GET') {
-    return sendJson(res, 200, {
-      status: 'healthy',
-      server: 'Node.js HTTP Server',
-      uptime: process.uptime(),
-      memoryUsage: process.memoryUsage(),
-      timestamp: new Date().toISOString()
-    });
-  }
+app.use((err, req, res, next) => {
+  console.error('[Server Error]', err.message);
 
-  // ROUTE: GET /api/products
-  if (pathname === '/api/products' && req.method === 'GET') {
-    let result = [...products];
-
-    if (query.search) {
-      const q = String(query.search).toLowerCase();
-      storeEvents.emit('product:queried', q);
-      result = result.filter(p =>
-        p.name.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-      );
-    }
-
-    if (query.category && query.category !== 'all') {
-      result = result.filter(p => p.category.toLowerCase() === String(query.category).toLowerCase());
-    }
-
-    if (query.maxPrice) {
-      result = result.filter(p => p.price <= Number(query.maxPrice));
-    }
-
-    if (query.sort === 'price-low') {
-      result.sort((a, b) => a.price - b.price);
-    } else if (query.sort === 'price-high') {
-      result.sort((a, b) => b.price - a.price);
-    } else if (query.sort === 'rating') {
-      result.sort((a, b) => b.rating - a.rating);
-    }
-
-    return sendJson(res, 200, {
-      success: true,
-      count: result.length,
-      data: result
+  if (err.name === 'ValidationError') {
+    const messages = Object.values(err.errors).map((val) => val.message);
+    return res.status(400).json({
+      success: false,
+      message: messages.join('. '),
+      errors: err.errors,
     });
   }
 
-  // ROUTE: GET /api/products/:id
-  const productMatch = pathname.match(/^\/api\/products\/(\d+)$/);
-  if (productMatch && req.method === 'GET') {
-    const id = Number(productMatch[1]);
-    const product = products.find(p => p.id === id);
-    if (!product) {
-      return sendJson(res, 404, { success: false, message: 'Product not found' });
+  if (err.code === 11000) {
+    const field = Object.keys(err.keyValue || {})[0] || 'field';
+    return res.status(409).json({
+      success: false,
+      message: `A record with that ${field} already exists.`,
+      field,
+    });
+  }
+
+  if (err.name === 'JsonWebTokenError') {
+    return res.status(401).json({ success: false, message: 'Invalid authentication token.' });
+  }
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.message || 'An unexpected server error occurred.',
+  });
+});
+
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    success: false,
+    message: `API Endpoint Not Found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+app.use((req, res, next) => {
+  if (req.method === 'GET') {
+    const indexPath = path.join(distPath, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      return res.sendFile(indexPath);
     }
-    return sendJson(res, 200, { success: true, data: product });
   }
-
-  // ROUTE: POST /api/orders (Stream / Buffer handling)
-  if (pathname === '/api/orders' && req.method === 'POST') {
-    let bodyBuffers = [];
-
-    req.on('data', (chunk) => {
-      bodyBuffers.push(chunk);
-    });
-
-    req.on('end', () => {
-      try {
-        const rawBody = Buffer.concat(bodyBuffers).toString();
-        const orderData = JSON.parse(rawBody);
-
-        const newOrder = {
-          id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
-          createdAt: new Date().toISOString(),
-          status: 'Confirmed',
-          ...orderData
-        };
-
-        ordersDb.push(newOrder);
-        storeEvents.emit('order:created', newOrder);
-
-        return sendJson(res, 201, {
-          success: true,
-          message: 'Order placed successfully',
-          data: newOrder
-        });
-      } catch (err) {
-        return sendJson(res, 400, { success: false, message: 'Invalid JSON payload' });
-      }
-    });
-
-    return;
-  }
-
-  // Default Not Found Route
-  return sendJson(res, 404, { success: false, message: 'API Endpoint Not Found' });
+  next();
 });
 
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => {
-  console.log(`\n======================================================`);
-  console.log(`🚀 ShopAI Node.js HTTP Server running on http://localhost:${PORT}`);
-  console.log(`📡 Endpoints Available:`);
-  console.log(`   - GET  /api/health`);
-  console.log(`   - GET  /api/products`);
-  console.log(`   - GET  /api/products/:id`);
-  console.log(`   - POST /api/orders`);
-  console.log(`======================================================\n`);
-});
+
+export async function startServer() {
+  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+    throw new Error('JWT_SECRET must be set to a unique secret of at least 32 characters in .env');
+  }
+
+  await connectDatabase();
+
+  return new Promise((resolve) => {
+    const server = app.listen(PORT, () => {
+      console.log('\n================================================================');
+      console.log(`🚀 ShopAI Full Stack Server running on http://localhost:${PORT}`);
+      console.log('📡 Available API Endpoints:');
+      console.log('   ✅ Health:       GET    /api/health');
+      console.log('   ✅ Auth:         POST   /api/auth/register  (Bcrypt + RegEx + JWT)');
+      console.log('   ✅ Auth:         POST   /api/auth/login     (Bcrypt compare + JWT)');
+      console.log('   ✅ Auth:         GET    /api/auth/me        (JWT Protected)');
+      console.log('   ✅ Products:     GET    /api/products       (MongoDB/Mongoose query)');
+      console.log('   ✅ Products:     POST   /api/products       (Admin + JWT Protected)');
+      console.log('   ✅ Orders:       POST   /api/orders         (Checkout + Mongoose)');
+      console.log('   ✅ Orders:       GET    /api/orders         (JWT Protected)');
+      console.log('   ✅ Upload:       POST   /api/upload/product-image (Multer + JWT)');
+      console.log('   ✅ Upload:       GET    /api/upload/files   (Multer listings)');
+      console.log('================================================================\n');
+      resolve(server);
+    });
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  startServer().catch(async (error) => {
+    console.error('[Startup Error] Unable to start API server:', error.message);
+    try {
+      await mongoose.disconnect();
+    } catch {
+      // ignore
+    }
+    process.exitCode = 1;
+  });
+}
+
+export default app;
