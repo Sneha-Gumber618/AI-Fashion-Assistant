@@ -8,12 +8,21 @@
     "build": "vite build",
     "preview": "vite preview",
     "server": "node server.js",
-    "start": "node server.js"
+    "start": "node server.js",
+    "embed": "node server/ai/embeddings.js",
+    "eval:retrieval": "node server/ai/eval/runEval.js"
   },
-  "keywords": ["react", "vite", "ecommerce", "ai-shopping", "tailwindcss"],
+  "keywords": [
+    "react",
+    "vite",
+    "ecommerce",
+    "ai-shopping",
+    "tailwindcss"
+  ],
   "author": "ShopAI Team",
   "license": "ISC",
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "axios": "^1.8.0",
     "lucide-react": "^1.16.0",
     "react": "^19.0.0",
