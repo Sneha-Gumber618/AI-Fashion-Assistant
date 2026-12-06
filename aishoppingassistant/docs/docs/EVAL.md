@@ -1,0 +1,13 @@
+# ShopAI Evaluation
+
+## Retrieval
+
+- **Date:** 2026-12-06
+- **Catalog Size:** 48 products (139 indexed chunks)
+- **Query Set:** 30 queries (25 answerable + 5 out-of-scope)
+- **RAG Mode:** Keyword-Only Fallback (no stored embeddings — run `npm run embed` with valid GEMINI_API_KEY for semantic vectors)
+
+| System | Hit@3 | Recall@5 | MRR | Avg Latency (ms) | Out-of-Scope Rejection |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline (Regex) | 48.0% | 47.3% | 0.478 | 0.02 | 0.0% |
+| RAG (Retriever) | 100.0% | 87.7% | 0.980 | 1.25 | 0.0% |
