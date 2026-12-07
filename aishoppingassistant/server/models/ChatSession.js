@@ -47,3 +47,4 @@ const ChatSession =
   mongoose.models.ChatSession || mongoose.model('ChatSession', chatSessionSchema);
 
 export default ChatSession;
+

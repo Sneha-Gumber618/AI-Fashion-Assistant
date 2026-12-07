@@ -73,3 +73,4 @@ const chatLogSchema = new mongoose.Schema(
 const ChatLog = mongoose.models.ChatLog || mongoose.model('ChatLog', chatLogSchema);
 
 export default ChatLog;
+

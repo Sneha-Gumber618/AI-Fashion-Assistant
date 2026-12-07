@@ -72,3 +72,4 @@ export function setCachedResponse(message, payload) {
 export function clearAgentCache() {
   queryCache.clear();
 }
+

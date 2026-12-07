@@ -165,3 +165,4 @@ export async function getProductById(id) {
   if (!Number.isFinite(numId)) return null;
   return INITIAL_PRODUCTS.find((p) => Number(p.id) === numId) || null;
 }
+
