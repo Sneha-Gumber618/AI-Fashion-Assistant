@@ -14,6 +14,7 @@ import authRoutes from './server/routes/auth.routes.js';
 import productRoutes from './server/routes/product.routes.js';
 import orderRoutes from './server/routes/order.routes.js';
 import uploadRoutes from './server/routes/upload.routes.js';
+import chatRoutes from './server/routes/chat.routes.js';
 
 dotenv.config();
 
@@ -115,6 +116,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/upload', uploadRoutes);
+app.use('/api/chat', chatRoutes);
 
 app.use((err, req, res, next) => {
   console.error('[Server Error]', err.message);
