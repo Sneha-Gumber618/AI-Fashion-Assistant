@@ -11,3 +11,12 @@
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Baseline (Regex) | 48.0% | 47.3% | 0.478 | 0.02 | 0.0% |
 | RAG (Retriever) | 100.0% | 87.7% | 0.980 | 1.25 | 0.0% |
+
+## Agent
+
+- **Last Updated:** 2026-12-07
+- **Scenarios:** 25 scripted conversations (26 turns)
+
+| Run Mode | Date | Scenarios | Task Success | Correct-Tool | Hallucinations | Avg Latency (ms) | p50 (ms) | p95 (ms) | Avg Tokens/Turn | Cache Hit | Fallback |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fallback (No API Key) | 2026-12-07 | 25 | 100.0% | 100.0% | 0 | 1.0 | 1.0 | 2.0 | 0.0 | 0.0% | 100.0% |
