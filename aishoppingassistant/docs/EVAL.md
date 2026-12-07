@@ -20,3 +20,4 @@
 | Run Mode | Date | Scenarios | Task Success | Correct-Tool | Hallucinations | Avg Latency (ms) | p50 (ms) | p95 (ms) | Avg Tokens/Turn | Cache Hit | Fallback |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fallback (No API Key) | 2026-12-07 | 25 | 100.0% | 100.0% | 0 | 1.0 | 1.0 | 2.0 | 0.0 | 0.0% | 100.0% |
+| Gemini (gemini-3.6-flash) | 2026-12-07 | 25 | 100.0% | 100.0% | 0 | 48159.5 | 56083.0 | 61890.0 | 3259.7 | 0.0% | 0.0% |
