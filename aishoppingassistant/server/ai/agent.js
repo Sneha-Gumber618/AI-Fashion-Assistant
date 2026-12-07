@@ -549,6 +549,7 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
 
           functionResponseParts.push({
             functionResponse: {
+              ...(fc.id ? { id: fc.id } : {}),
               name: fc.name,
               response: toolOut.result,
             },
@@ -556,7 +557,7 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
         }
 
         contents.push({
-          role: 'tool',
+          role: 'user',
           parts: functionResponseParts,
         });
       }
@@ -629,3 +630,4 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
     hallucinationsBlocked: processed.hallucinationsBlocked,
   };
 }
+

@@ -120,14 +120,14 @@ async function callModelWithSingleRetry(client, model, payload) {
 }
 
 function extractText(response) {
-  if (typeof response?.text === 'string' && response.text.length > 0) {
-    return response.text;
-  }
   const parts = response?.candidates?.[0]?.content?.parts || [];
-  return parts
-    .filter((p) => typeof p?.text === 'string')
-    .map((p) => p.text)
-    .join('');
+  if (parts.length > 0) {
+    return parts
+      .filter((p) => typeof p?.text === 'string' && !p.thought)
+      .map((p) => p.text)
+      .join('');
+  }
+  return typeof response?.text === 'string' ? response.text : '';
 }
 
 /**
@@ -182,3 +182,4 @@ export async function generateChatResponse({
     },
   };
 }
+
