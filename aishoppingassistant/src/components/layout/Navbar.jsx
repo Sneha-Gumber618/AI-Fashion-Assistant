@@ -185,6 +185,15 @@ export default function Navbar() {
                   </div>
 
                   <Link
+                    to="/profile"
+                    onClick={() => setUserDropdownOpen(false)}
+                    className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-mocha-800 hover:bg-blush-50 hover:text-blush-700 transition-colors"
+                  >
+                    <User className="w-4 h-4 text-mocha-400" />
+                    My Profile
+                  </Link>
+
+                  <Link
                     to="/admin"
                     onClick={() => setUserDropdownOpen(false)}
                     className="flex items-center gap-2.5 px-4 py-2 text-xs font-semibold text-mocha-950 hover:bg-blush-50 hover:text-blush-700 transition-colors"
@@ -286,6 +295,15 @@ export default function Navbar() {
           >
             Wishlist ({wishlistCount})
           </NavLink>
+          {isAuthenticated && (
+            <NavLink
+              to="/profile"
+              onClick={() => setMobileMenuOpen(false)}
+              className="block px-3 py-2 rounded-xl font-medium text-mocha-800 hover:bg-mocha-100 text-xs uppercase tracking-wider"
+            >
+              My Profile
+            </NavLink>
+          )}
           {!isAuthenticated && (
             <Link
               to="/login"

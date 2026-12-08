@@ -75,7 +75,7 @@ export default function Checkout() {
     setShippingData(prev => ({ ...prev, [name]: value }));
   };
 
-  const handlePlaceOrder = (e) => {
+  const handlePlaceOrder = async (e) => {
     e.preventDefault();
 
     if (!shippingData.fullName.trim()) {
@@ -95,8 +95,8 @@ export default function Checkout() {
 
     setIsSubmitting(true);
 
-    setTimeout(() => {
-      const order = placeOrder({
+    try {
+      const order = await placeOrder({
         items: cartItems,
         totalAmount: grandTotal,
         subtotal,
@@ -111,7 +111,7 @@ export default function Checkout() {
       setOrderSuccess(order);
       setIsSubmitting(false);
       showToast('Order confirmed! Atelier dispatch scheduled 📦', 'success');
-    }, 1000);
+    } catch (err) { showToast('Could not complete order. Please try again.', 'error'); setIsSubmitting(false); }
   };
 
   if (orderSuccess) {
@@ -179,7 +179,7 @@ export default function Checkout() {
 
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <Link
-            to="/orders"
+            to={`/orders/${orderSuccess.id}`}
             className="px-7 py-3.5 rounded-full bg-mocha-900 hover:bg-blush-600 text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider shadow-md transition-colors"
           >
             Track in My Orders →

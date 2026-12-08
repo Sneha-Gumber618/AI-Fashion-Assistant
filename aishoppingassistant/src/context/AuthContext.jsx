@@ -1,7 +1,15 @@
-﻿import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { jwtDecode } from 'jwt-decode';
 import { useNotification } from './NotificationContext';
-import { loginUserAPI, registerUserAPI, getMeAPI } from '../services/api';
+import {
+  loginUserAPI,
+  registerUserAPI,
+  getMeAPI,
+  updateProfileAPI,
+  fetchOrdersFromAPI,
+  createOrderAPI,
+  updateOrderStatusAPI,
+} from '../services/api';
 
 const AuthContext = createContext(null);
 
@@ -38,6 +46,17 @@ function getStoredAdminToken() {
     return null;
   }
   return token;
+}
+
+function normalizeOrder(ord) {
+  if (!ord) return ord;
+  const orderId = ord.orderId || ord.id || ord._id;
+  return {
+    ...ord,
+    id: orderId,
+    orderId,
+    createdAt: ord.createdAt || new Date().toISOString(),
+  };
 }
 
 export function AuthProvider({ children }) {
@@ -79,11 +98,12 @@ export function AuthProvider({ children }) {
   const [orders, setOrders] = useState(() => {
     try {
       const saved = localStorage.getItem('shopai_orders');
-      if (saved) return JSON.parse(saved);
+      if (saved) return JSON.parse(saved).map(normalizeOrder);
 
       return [
         {
           id: 'ORD-894210',
+          orderId: 'ORD-894210',
           createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
           status: 'In Transit',
           totalAmount: 2499,
@@ -112,6 +132,7 @@ export function AuthProvider({ children }) {
       return [];
     }
   });
+  const [ordersLoading, setOrdersLoading] = useState(false);
 
   useEffect(() => {
     localStorage.setItem('shopai_orders', JSON.stringify(orders));
@@ -119,8 +140,33 @@ export function AuthProvider({ children }) {
 
   const isGuest = Boolean(currentUser?.isGuest || currentUser?.role === 'guest');
   const isAuthenticated = Boolean(currentUser && !isGuest);
-  const isAdmin = Boolean((adminUser && adminUser.role === 'admin') || (currentUser && currentUser.role === 'admin'));
+  const isAdmin = Boolean(
+    (adminUser && adminUser.role === 'admin') || (currentUser && currentUser.role === 'admin')
+  );
   const viewRole = isAdmin ? 'admin' : 'customer';
+
+  const refreshOrders = useCallback(async () => {
+    const hasToken = Boolean(getStoredToken() || getStoredAdminToken());
+    if (!hasToken) return;
+
+    setOrdersLoading(true);
+    try {
+      const res = await fetchOrdersFromAPI();
+      if (res?.success && Array.isArray(res.data)) {
+        setOrders(res.data.map(normalizeOrder));
+      }
+    } catch {
+      // Keep localStorage orders as resilient fallback
+    } finally {
+      setOrdersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated || isAdmin) {
+      refreshOrders();
+    }
+  }, [isAuthenticated, isAdmin, refreshOrders]);
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -266,47 +312,87 @@ export function AuthProvider({ children }) {
     showToast('You have been logged out.', 'info');
   }, [showToast]);
 
-  const updateProfile = useCallback((data) => {
+  const updateProfile = useCallback(async (data) => {
+    let updatedUser = null;
+    try {
+      const res = await updateProfileAPI({
+        name: data.name,
+        address: data.address,
+      });
+      if (res?.success && res?.user) {
+        updatedUser = res.user;
+      }
+    } catch {
+      // Fall back to local state update when backend is unreachable
+    }
+
     setCurrentUser((prev) => {
-      const updated = { ...prev, ...data };
-      localStorage.setItem(USER_KEY, JSON.stringify(updated));
-      return updated;
+      const merged = updatedUser ? { ...prev, ...updatedUser } : { ...prev, ...data };
+      localStorage.setItem(USER_KEY, JSON.stringify(merged));
+      return merged;
     });
     showToast('Profile updated successfully.', 'success');
+    return true;
   }, [showToast]);
 
-  const placeOrder = useCallback((orderDetails) => {
-    const newOrder = {
-      id: 'ORD-' + Math.floor(100000 + Math.random() * 900000),
-      createdAt: new Date().toISOString(),
-      status: 'Confirmed',
-      estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
-      ...orderDetails,
-    };
+  const placeOrder = useCallback(async (orderDetails) => {
+    let createdOrder = null;
+    try {
+      const res = await createOrderAPI({
+        ...orderDetails,
+        userId: currentUser?.id,
+        userEmail: currentUser?.email || orderDetails?.shippingAddress?.email,
+      });
+      if (res?.success && res?.data) {
+        createdOrder = normalizeOrder(res.data);
+      }
+    } catch {
+      // Fall back to local order creation if backend is unreachable
+    }
 
-    setOrders((prev) => [newOrder, ...prev]);
+    if (!createdOrder) {
+      const fallbackId = 'ORD-' + Math.floor(100000 + Math.random() * 900000);
+      createdOrder = normalizeOrder({
+        id: fallbackId,
+        orderId: fallbackId,
+        createdAt: new Date().toISOString(),
+        status: 'Confirmed',
+        estimatedDelivery: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+        ...orderDetails,
+      });
+    }
+
+    setOrders((prev) => [createdOrder, ...prev]);
 
     triggerMobilePush({
-      title: `🛵 Order ${newOrder.id} Placed!`,
-      message: `Your order of ₹${newOrder.totalAmount} was placed successfully. Preparing dispatch!`,
+      title: `🛵 Order ${createdOrder.id} Placed!`,
+      message: `Your order of ₹${createdOrder.totalAmount} was placed successfully. Preparing dispatch!`,
       type: 'order',
-      link: '/orders',
+      link: `/orders/${createdOrder.id}`,
       badgeText: 'Order Tracking',
     });
 
-    return newOrder;
-  }, [triggerMobilePush]);
+    return createdOrder;
+  }, [currentUser, triggerMobilePush]);
 
-  const updateOrderStatus = useCallback((orderId, newStatus) => {
+  const updateOrderStatus = useCallback(async (orderId, newStatus) => {
+    try {
+      await updateOrderStatusAPI(orderId, newStatus);
+    } catch {
+      // Fall back to local state update when backend is unreachable
+    }
+
     setOrders((prev) =>
-      prev.map((ord) => (ord.id === orderId ? { ...ord, status: newStatus } : ord))
+      prev.map((ord) =>
+        ord.id === orderId || ord.orderId === orderId ? { ...ord, status: newStatus } : ord
+      )
     );
 
     triggerMobilePush({
       title: `🛵 Shipment Milestone: ${newStatus}`,
       message: `Order #${orderId} is now ${newStatus}! Tap to track live shipment.`,
       type: 'order',
-      link: '/orders',
+      link: `/orders/${orderId}`,
       badgeText: 'Live Tracking',
     });
 
@@ -330,6 +416,8 @@ export function AuthProvider({ children }) {
         adminLogout,
         updateProfile,
         orders,
+        ordersLoading,
+        refreshOrders,
         placeOrder,
         updateOrderStatus,
       }}

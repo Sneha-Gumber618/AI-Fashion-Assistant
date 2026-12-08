@@ -31,7 +31,7 @@ export async function seedDatabase() {
         {
           name: 'ShopAI Atelier Admin',
           email: 'admin@shopai.com',
-          passwordRaw: 'admin',
+          passwordRaw: 'Admin@1234',
           role: 'admin',
         },
       ];
@@ -123,7 +123,7 @@ function seedFallbackUsersJson() {
     for (const demo of demoUsers) {
       if (!users.some((u) => u.email?.toLowerCase() === demo.email.toLowerCase())) {
         // Pre-compute actual hash
-        const hash = bcrypt.hashSync(demo.role === 'admin' ? 'admin' : 'Demo@1234', 12);
+        const hash = bcrypt.hashSync(demo.role === 'admin' ? 'Admin@1234' : 'Demo@1234', 12);
         users.push({
           id: demo.id,
           name: demo.name,

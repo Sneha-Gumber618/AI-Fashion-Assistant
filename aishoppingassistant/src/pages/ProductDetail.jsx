@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { fetchProductByIdFromAPI, fetchProductsFromAPI } from '../services/api';
+import { fetchProductByIdFromAPI, fetchProductsFromAPI, addProductReviewAPI } from '../services/api';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useNotification } from '../context/NotificationContext';
@@ -54,6 +54,7 @@ export default function ProductDetail() {
     comment: ''
   });
   const [reviewsList, setReviewsList] = useState([]);
+  const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
     async function getProduct() {
@@ -131,7 +132,7 @@ export default function ProductDetail() {
     navigate('/checkout');
   };
 
-  const handleReviewSubmit = (e) => {
+  const handleReviewSubmit = async (e) => {
     e.preventDefault();
     if (!newReview.user.trim() || !newReview.comment.trim()) {
       showToast('Please provide your name and review note.', 'warning');
@@ -146,7 +147,7 @@ export default function ProductDetail() {
       comment: newReview.comment
     };
 
-    setReviewsList((prev) => [reviewObj, ...prev]);
+    setSubmittingReview(true); try { const res = await addProductReviewAPI(product.id, { user: reviewObj.user, rating: reviewObj.rating, comment: reviewObj.comment }); if (res?.success && res?.data?.reviews) { setReviewsList(res.data.reviews); setProduct((prev) => ({ ...prev, rating: res.data.rating ?? prev.rating, reviewsCount: res.data.reviewsCount ?? res.data.reviews.length })); } else { const next = [res?.data?.review || reviewObj, ...reviewsList]; const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length; setReviewsList(next); setProduct((prev) => ({ ...prev, rating: Number(avg.toFixed(1)), reviewsCount: next.length })); } } catch { const next = [reviewObj, ...reviewsList]; const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length; setReviewsList(next); setProduct((prev) => ({ ...prev, rating: Number(avg.toFixed(1)), reviewsCount: next.length })); } finally { setSubmittingReview(false); }
     setNewReview({ user: '', rating: 5, comment: '' });
     showToast('Thank you! Your verified note has been published.', 'success');
   };
@@ -451,7 +452,8 @@ export default function ProductDetail() {
 
                   <button
                     type="submit"
-                    className="w-full py-3 bg-mocha-900 hover:bg-blush-600 text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider rounded-full transition-colors shadow-2xs"
+                    disabled={submittingReview}
+                    className="w-full py-3 bg-mocha-900 hover:bg-blush-600 disabled:opacity-50 text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider rounded-full transition-colors shadow-2xs"
                   >
                     Publish Note
                   </button>

@@ -55,6 +55,11 @@ export async function getMeAPI() {
   return response.data;
 }
 
+export async function updateProfileAPI(profilePayload) {
+  const response = await authApi.put('/auth/profile', profilePayload);
+  return response.data;
+}
+
 export async function uploadProductImageAPI(file, onProgress) {
   const formData = new FormData();
   formData.append('productImage', file);
@@ -140,8 +145,21 @@ export async function deleteProductAPI(id) {
   return response.data;
 }
 
+export async function addProductReviewAPI(productId, reviewPayload) {
+  const response = await authApi.post(
+    `/products/${encodeURIComponent(productId)}/reviews`,
+    reviewPayload
+  );
+  return response.data;
+}
+
 export async function fetchOrdersFromAPI() {
   const response = await api.get('/orders');
+  return response.data;
+}
+
+export async function fetchOrderByIdAPI(id) {
+  const response = await api.get(`/orders/${encodeURIComponent(id)}`);
   return response.data;
 }
 
@@ -149,3 +167,10 @@ export async function createOrderAPI(orderPayload) {
   const response = await api.post('/orders', orderPayload);
   return response.data;
 }
+
+export async function updateOrderStatusAPI(id, status) {
+  const response = await api.put(`/orders/${encodeURIComponent(id)}/status`, { status });
+  return response.data;
+}
+
+export default api;

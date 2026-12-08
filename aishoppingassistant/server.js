@@ -15,6 +15,7 @@ import productRoutes from './server/routes/product.routes.js';
 import orderRoutes from './server/routes/order.routes.js';
 import uploadRoutes from './server/routes/upload.routes.js';
 import chatRoutes from './server/routes/chat.routes.js';
+import reviewRoutes from './server/routes/review.routes.js';
 
 dotenv.config();
 
@@ -113,6 +114,7 @@ app.get('/api/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/products', reviewRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/upload', uploadRoutes);

@@ -2,7 +2,7 @@
  * Order Routes — Express Router
  * POST /api/orders           — Place an order (supports authenticated or guest users)
  * GET  /api/orders           — List orders (JWT protected; admin sees all, customer sees own)
- * GET  /api/orders/:id       — Order details
+ * GET  /api/orders/:id       — Order details (JWT protected; owner or admin only)
  * PUT  /api/orders/:id/status— Update order status (Admin only)
  *
  * Syllabus: MongoDB + Mongoose, Express Routing, JWT RBAC
@@ -59,6 +59,17 @@ function tryGetAuthenticatedUser(req) {
   return null;
 }
 
+function canAccessOrder(order, user) {
+  if (!order || !user) return false;
+  if (user.role === 'admin') return true;
+  const matchesId = order.userId && String(order.userId) === String(user.id);
+  const matchesEmail =
+    order.userEmail &&
+    user.email &&
+    order.userEmail.toLowerCase() === user.email.toLowerCase();
+  return Boolean(matchesId || matchesEmail);
+}
+
 // ─── POST /api/orders ─────────────────────────────────────────────────────────
 router.post('/', async (req, res) => {
   try {
@@ -71,7 +82,9 @@ router.post('/', async (req, res) => {
       });
     }
 
-    const calculatedTotal = Number(totalAmount) || items.reduce((sum, item) => sum + (item.price * (item.quantity || 1)), 0);
+    const calculatedTotal =
+      Number(totalAmount) ||
+      items.reduce((sum, item) => sum + item.price * (item.quantity || 1), 0);
     const orderId = `ORD-${Math.floor(100000 + Math.random() * 900000)}`;
 
     const authUser = tryGetAuthenticatedUser(req);
@@ -116,7 +129,9 @@ router.post('/', async (req, res) => {
 router.get('/', verifyToken, async (req, res) => {
   try {
     const isAdmin = req.user.role === 'admin';
-    const query = isAdmin ? {} : { $or: [{ userId: req.user.id }, { userEmail: req.user.email }] };
+    const query = isAdmin
+      ? {}
+      : { $or: [{ userId: req.user.id }, { userEmail: req.user.email }] };
 
     if (isDatabaseConnected()) {
       const orders = await Order.find(query).sort({ createdAt: -1 });
@@ -146,18 +161,30 @@ router.get('/', verifyToken, async (req, res) => {
 });
 
 // ─── GET /api/orders/:id ──────────────────────────────────────────────────────
-router.get('/:id', async (req, res) => {
+router.get('/:id', verifyToken, async (req, res) => {
   try {
     const id = req.params.id;
 
     if (isDatabaseConnected()) {
       const order = await Order.findOne({ orderId: id });
       if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+      if (!canAccessOrder(order, req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Access denied. You are not authorized to view this order.',
+        });
+      }
       return res.status(200).json({ success: true, data: order });
     }
 
     const order = fallbackOrders.find((o) => o.orderId === id);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
+    if (!canAccessOrder(order, req.user)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You are not authorized to view this order.',
+      });
+    }
 
     return res.status(200).json({ success: true, data: order });
   } catch (error) {
@@ -172,7 +199,17 @@ router.put('/:id/status', verifyToken, requireAdmin, async (req, res) => {
     const id = req.params.id;
     const { status } = req.body;
 
-    const validStatuses = ['Pending', 'Confirmed', 'Processing', 'In Transit', 'Delivered', 'Cancelled'];
+    const validStatuses = [
+      'Pending',
+      'Confirmed',
+      'Packed',
+      'Processing',
+      'Shipped',
+      'In Transit',
+      'Out for Delivery',
+      'Delivered',
+      'Cancelled',
+    ];
     if (!validStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
@@ -194,7 +231,11 @@ router.put('/:id/status', verifyToken, requireAdmin, async (req, res) => {
     if (idx === -1) return res.status(404).json({ success: false, message: 'Order not found.' });
 
     fallbackOrders[idx].status = status;
-    return res.status(200).json({ success: true, message: 'Order status updated', data: fallbackOrders[idx] });
+    return res.status(200).json({
+      success: true,
+      message: 'Order status updated',
+      data: fallbackOrders[idx],
+    });
   } catch (error) {
     console.error('[Orders] Update status error:', error);
     return res.status(500).json({ success: false, message: 'Could not update status.' });

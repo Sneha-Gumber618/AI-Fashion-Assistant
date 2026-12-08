@@ -30,7 +30,7 @@ import {
 
 export default function Admin() {
   const { products, masterProducts, registerProduct, updateProduct, deleteProduct } = useProducts();
-  const { orders, updateOrderStatus, isAdmin, adminUser, adminLogout } = useAuth();
+  const { orders, updateOrderStatus, refreshOrders, isAdmin, adminUser, adminLogout } = useAuth();
   const { showToast } = useNotification();
   const navigate = useNavigate();
 
@@ -41,6 +41,12 @@ export default function Admin() {
       navigate('/admin/login');
     }
   }, [isAdmin, navigate, showToast]);
+
+  React.useEffect(() => {
+    if (isAdmin) {
+      refreshOrders();
+    }
+  }, [isAdmin, refreshOrders]);
 
   if (!isAdmin) {
     return null;
@@ -149,7 +155,7 @@ export default function Admin() {
     showToast('Sample high-res image loaded into form!', 'info');
   };
 
-  const handleRegisterProduct = (e) => {
+  const handleRegisterProduct = async (e) => {
     e.preventDefault();
 
     if (!formData.name.trim() || !formData.price || !formData.description.trim()) {
@@ -162,7 +168,7 @@ export default function Admin() {
       .map(f => f.trim())
       .filter(Boolean);
 
-    const created = registerProduct({
+    const created = await registerProduct({
       name: formData.name,
       category: formData.category,
       price: Number(formData.price),
@@ -701,7 +707,7 @@ export default function Admin() {
                     </span>
 
                     <div className="flex flex-wrap gap-1.5 text-xs font-mono uppercase tracking-wider">
-                      {['Confirmed', 'Packed', 'In Transit', 'Out for Delivery', 'Delivered'].map((status) => (
+                      {['Confirmed', 'Packed', 'Shipped', 'In Transit', 'Delivered'].map((status) => (
                         <button
                           key={status}
                           onClick={() => updateOrderStatus(ord.id, status)}
