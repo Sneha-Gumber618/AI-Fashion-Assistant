@@ -7,7 +7,6 @@ import express from 'express';
 import Product from '../models/Product.js';
 import { verifyToken } from '../middleware/auth.middleware.js';
 import { isDatabaseConnected } from '../config/database.js';
-import { reindexProduct } from '../ai/retriever.js';
 
 const router = express.Router();
 
@@ -67,8 +66,13 @@ router.post('/:id/reviews', verifyToken, async (req, res) => {
       product.rating = Number(avg.toFixed(1));
       await product.save();
 
-      if (typeof reindexProduct === 'function') {
-        await reindexProduct(productId);
+      try {
+        const retriever = await import('../ai/retriever.js');
+        if (typeof retriever?.reindexProduct === 'function') {
+          await retriever.reindexProduct(productId);
+        }
+      } catch {
+        // Optional AI reindex hook
       }
 
       return res.status(201).json({

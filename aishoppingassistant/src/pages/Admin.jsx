@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { formatPrice, formatDate } from '../utils/formatters';
 import { uploadProductImageAPI, listUploadedFilesAPI } from '../services/api';
+import AiInsightsTab from '../components/admin/AiInsightsTab';
 import {
   PackagePlus,
   Boxes,
@@ -65,7 +66,7 @@ export default function Admin() {
     featuresText: 'Premium craftsmanship, Modern minimalist silhouette, High-durability materials'
   });
 
-  const [activeTab, setActiveTab] = useState('register'); // 'register' | 'inventory' | 'orders' | 'upload'
+  const [activeTab, setActiveTab] = useState('register'); // 'register' | 'inventory' | 'orders' | 'upload' | 'insights'
 
   // ── Image Upload State ───────────────────────────────────────────────────
   const [uploadFile, setUploadFile] = useState(null);
@@ -333,6 +334,18 @@ export default function Admin() {
         >
           🖼️ Image Upload
           {activeTab === 'upload' && (
+            <span className="absolute bottom-0 left-0 w-full h-0.5 bg-mocha-950 rounded-full"></span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveTab('insights')}
+          className={`pb-3.5 font-bold transition-all relative ${
+            activeTab === 'insights' ? 'text-mocha-950' : 'text-mocha-400 hover:text-mocha-700'
+          }`}
+        >
+          ✨ AI Insights
+          {activeTab === 'insights' && (
             <span className="absolute bottom-0 left-0 w-full h-0.5 bg-mocha-950 rounded-full"></span>
           )}
         </button>
@@ -911,6 +924,9 @@ export default function Admin() {
           </div>
         </div>
       )}
+
+      {/* TAB 5: AI Insights */}
+      {activeTab === 'insights' && <AiInsightsTab />}
     </div>
   );
 }
