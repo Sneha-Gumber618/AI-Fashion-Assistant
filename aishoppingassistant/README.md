@@ -1,6 +1,6 @@
 # ShopAI — AI-Powered Luxury Atelier & E-Commerce Platform
 
-ShopAI is a full-stack e-commerce platform and merchant marketplace built according to the course technical specifications.
+ShopAI is a full-stack e-commerce storefront and conversational AI shopping assistant built with React 19, Vite, Tailwind CSS, Express 5, and MongoDB/Mongoose (with resilient offline fallbacks).
 
 ---
 
@@ -8,51 +8,57 @@ ShopAI is a full-stack e-commerce platform and merchant marketplace built accord
 
 | # | Technology | Implementation Details |
 |---|---|---|
-| **1** | **MongoDB + Mongoose** | Data persistence using Mongoose Schemas & Models: `User` (with unique email, subdocument address), `Product` (pricing, stock, reviews subdocument), and `Order` (items, total, shippingAddress, status). Resilient connection lifecycle with automatic database seeding (`seed.js`). |
-| **2** | **NodeJS + ExpressJS** | High-performance Express server (`server.js`), modular routes (`auth.routes.js`, `product.routes.js`, `order.routes.js`, `upload.routes.js`), EventEmitters, centralized middleware chain, and global error handling. |
-| **3** | **Authentication (Bcrypt + RegEx)** | Secure registration & login flow: 12-round salt password hashing via `bcryptjs`, and strict regular expression validation on email (`EMAIL_REGEX`), password complexity (`PASSWORD_REGEX`), and user names (`NAME_REGEX`). |
-| **4** | **JWT (JSON Web Tokens)** | Stateless token-based session management (`jsonwebtoken`). `verifyToken` middleware extracts Bearer tokens, protects private endpoints (`/api/auth/me`), and enforces Role-Based Access Control (`requireAdmin`, `requireRole`). |
-| **5** | **Multer** | Multipart form-data image upload engine (`multer.config.js`). Enforces regex-based image MIME type validation (`/^image\/(jpeg\|jpg\|png\|webp\|gif)$/`), 5MB file size limits, UUID filename generation, and static hosting under `/uploads`. |
-| **6** | **React JS** | React 19 + Vite + Tailwind CSS frontend featuring custom luxury atelier aesthetic, AI shopping assistant modal, Cart & Wishlist, interactive Admin panel with Multer image upload UI, and push notification center. |
+| **1** | **MongoDB + Mongoose** | Data persistence using Mongoose Schemas & Models: `User` (unique email, saved address), `Product` (pricing, stock, embedded `reviews`), `Order` (items, total, shippingAddress, status), `ChatSession`, `ChatLog`, and `KnowledgeChunk`. Automatic seeding via `server/config/seed.js` and resilient offline fallback mode (`isDatabaseConnected()`). |
+| **2** | **NodeJS + ExpressJS** | Express 5 server (`server.js`) with modular routers (`auth.routes.js`, `product.routes.js`, `review.routes.js`, `order.routes.js`, `upload.routes.js`, `chat.routes.js`), EventEmitters, centralized middleware, and global error handling. |
+| **3** | **Authentication (Bcrypt + RegEx)** | 12-round `bcryptjs` password hashing and RegEx validation (`EMAIL_REGEX`, `PASSWORD_REGEX`, `NAME_REGEX`). |
+| **4** | **JWT (JSON Web Tokens) & RBAC** | Stateless Bearer JWT sessions (`verifyToken`, `requireAdmin`) protecting profile, order history/detail ownership, product mutations, reviews, uploads, and admin metrics. |
+| **5** | **Multer** | Multipart image uploads (`multer.config.js`) with MIME regex filtering (`jpeg|jpg|png|webp|gif`), 5MB limit, UUID filenames, and `/uploads` static serving. |
+| **6** | **AI Shopping Stylist & RAG** | Server-side Gemini agent + hybrid semantic/keyword retrieval (`server/ai/`), deterministic fallback mode, LRU caching, and a unified frontend `ChatPanel` + `useChat` hook with `en-IN` Web Speech API voice input and `VITE_CHAT_MOCK=true` offline mock mode. |
+| **7** | **React 19 Frontend** | Vite + Tailwind CSS storefront (`src/`) with 15 routes including `/assistant`, `/profile`, `/orders/:id`, and a 5-tab Merchant Admin Portal with `AI Insights`. |
 
 ---
 
 ## 🚀 Quick Start Guide
 
 ### 1. Environment Configuration
-Ensure `aishoppingassistant/.env` is configured (pre-configured with secure defaults):
+Ensure `aishoppingassistant/.env` is configured:
 ```env
 PORT=5000
 NODE_ENV=development
 MONGODB_URI=mongodb://127.0.0.1:27017/shopai
-JWT_SECRET=62669b376dee1eb9c7e1548df24571ab07f5cedd53c93b7722bc4fa6459ffce5489169ccd05a894d8ce06556148c57e000d0efd3faa888cfb5f89f682e9c14b8
+JWT_SECRET=<at-least-32-char-secret>
 JWT_EXPIRES_IN=7d
+GEMINI_API_KEY=<optional-server-side-gemini-key>
 ```
 
-> **Note on MongoDB**: If MongoDB is installed locally or a MongoDB Atlas URI is provided in `MONGODB_URI`, the server connects automatically and seeds the database. If MongoDB is not yet running, the server gracefully activates its resilient fallback mode so you can continue testing without interruption.
+> **Offline / Fallback Mode**: If MongoDB is unavailable, the backend falls back to in-memory/JSON storage automatically. To test the chat UI without a live backend, set `VITE_CHAT_MOCK=true`.
 
-### 2. Run Backend Server (Node.js + Express)
+### 2. Install & Run Backend Server (Node.js + Express)
 ```powershell
 cd aishoppingassistant
+npm install
 npm run server
 ```
 * Server URL: **http://localhost:5000**
 * Health Status: **http://localhost:5000/api/health**
 
 ### 3. Run Frontend (React + Vite)
-In a second terminal window:
+In a second terminal:
 ```powershell
 cd aishoppingassistant
 npm run dev
 ```
 * Storefront UI: **http://localhost:5173**
 
-### 4. Run Automated Tech Stack Verification Test
+### 4. Build, Test & AI Evaluation Scripts
 ```powershell
 cd aishoppingassistant
-npm test
+npm run build           # Production Vite bundle -> dist/
+npm test                # 68 in-process verification assertions
+npm run embed           # Generate/store embeddings for catalog & policies
+npm run eval:retrieval  # Retrieval evaluation suite (see docs/EVAL.md)
+npm run eval:agent      # 25-scenario conversational agent evaluation
 ```
-Verifies all 6 requirements (MongoDB schemas, Express routes, Bcrypt hashing, RegEx checks, JWT tokens, Multer config, and React build) with 68 passing assertions.
 
 ---
 
@@ -60,35 +66,55 @@ Verifies all 6 requirements (MongoDB schemas, Express routes, Bcrypt hashing, Re
 
 | Role | Email | Password | Permissions |
 |---|---|---|---|
-| **Customer** | `demo@shopai.com` | `Demo@1234` | Browse atelier, AI chat, cart, checkout, profile |
-| **Admin** | `admin@shopai.com` | `Admin@1234` | Manage inventory, fulfill orders, upload product images via Multer |
+| **Customer** | `demo@shopai.com` | `Demo@1234` | Browse atelier, AI Stylist, cart, checkout, `/profile`, `/orders/:id`, product reviews |
+| **Admin** | `admin@shopai.com` | `Admin@1234` | Manage inventory, fulfill orders, upload product images, view `AI Insights` |
 
-*(Use the "Quick Auto-Fill Demo Credentials" button on the Login page for one-click access)*
+---
+
+## 🧭 Storefront Routes (`src/App.jsx`)
+
+* `/` — Home storefront & curated highlights
+* `/products` & `/product/:id` — Catalog filtering, details & verified client reviews
+* `/assistant` — Full-page AI Shopping Stylist (`ChatPanel` + floating widget across the app)
+* `/cart` & `/checkout` — Shopping bag, coupons & API-backed order placement
+* `/orders` & `/orders/:id` — Order history & live 4-step fulfillment timeline (`Confirmed`, `Packed`, `Shipped`, `Delivered`)
+* `/profile` — Member profile & saved shipping address (`PUT /api/auth/profile`)
+* `/wishlist` — Saved pieces
+* `/login` & `/register` — Customer authentication & guest mode
+* `/admin` & `/admin/login` — 5-tab Merchant Portal (`Register Product`, `Inventory`, `Order Fulfillment`, `Image Upload`, `AI Insights`)
 
 ---
 
 ## 📡 API Endpoint Reference
 
 ### Authentication (`/api/auth`)
-* `POST /api/auth/register` — Register account (validates with RegEx, hashes password with Bcrypt, signs JWT).
-* `POST /api/auth/login` — Sign in (verifies password with Bcrypt compare, returns JWT).
-* `GET  /api/auth/me` — Get profile for authenticated user (`Authorization: Bearer <token>`).
-* `PUT  /api/auth/profile` — Update address or name for current user.
-* `GET  /api/auth/users` — Admin only: list all registered users.
+* `POST /api/auth/register` — Register account (RegEx + Bcrypt + JWT)
+* `POST /api/auth/login` — Sign in and receive JWT
+* `GET  /api/auth/me` — Get current authenticated user (`verifyToken`)
+* `PUT  /api/auth/profile` — Update name and saved shipping address (`verifyToken`)
+* `GET  /api/auth/users` — Admin only: list registered users
 
-### Products (`/api/products`)
-* `GET    /api/products` — List catalog products with search, category filter, price filter, and sorting.
-* `GET    /api/products/:id` — Retrieve product details by ID.
-* `POST   /api/products` — Admin only: create a new product.
-* `PUT    /api/products/:id` — Admin only: update product inventory/details.
-* `DELETE /api/products/:id` — Admin only: remove product from catalog.
+### Products & Reviews (`/api/products`)
+* `GET    /api/products` — List catalog products with search, category, price, stock, and sort filters
+* `GET    /api/products/:id` — Retrieve single product details
+* `POST   /api/products` — Admin only: create product
+* `PUT    /api/products/:id` — Admin only: update product details/stock
+* `DELETE /api/products/:id` — Admin only: delete product
+* `POST   /api/products/:id/reviews` — Authenticated (`verifyToken`): add review, recompute `rating` & `reviewsCount`, and trigger `reindexProduct(id)`
 
 ### Orders (`/api/orders`)
-* `POST /api/orders` — Place order (supports authenticated or guest users).
-* `GET  /api/orders` — Retrieve user orders (or all orders if admin).
-* `PUT  /api/orders/:id/status` — Admin only: update order fulfillment status.
+* `POST /api/orders` — Place order (authenticated or guest checkout)
+* `GET  /api/orders` — List orders (`verifyToken`; admin sees all, customer sees own)
+* `GET  /api/orders/:id` — Retrieve single order (`verifyToken`; owner or admin only)
+* `PUT  /api/orders/:id/status` — Admin only: update order fulfillment status
+
+### AI Stylist Chat (`/api/chat`)
+* `POST   /api/chat` — Send `{ sessionId, message }` and receive reply, matched products, sources, actions, and telemetry metadata
+* `POST   /api/chat/feedback` — Submit thumbs up/down (`{ messageId, rating: 1 | -1 }`)
+* `DELETE /api/chat/session/:sessionId` — Clear server chat session
+* `GET    /api/chat/metrics` — Admin telemetry (`totalChats`, latency, cache hit rate, fallback rate, thumbs-up rate, `topQueries`)
 
 ### Image Upload (`/api/upload`)
-* `POST   /api/upload/product-image` — Multer file upload (field name: `productImage`, JWT protected).
-* `GET    /api/upload/files` — List uploaded image files.
-* `DELETE /api/upload/files/:filename` — Admin only: remove uploaded file.
+* `POST   /api/upload/product-image` — Multer image upload (`productImage`, JWT protected)
+* `GET    /api/upload/files` — List uploaded files
+* `DELETE /api/upload/files/:filename` — Admin only: delete uploaded file
