@@ -1,19 +1,26 @@
 import { GoogleGenAI } from '@google/genai';
 
-export const REQUEST_TIMEOUT_MS = 12_000;
+export const REQUEST_TIMEOUT_MS = 25_000;
 const RATE_WINDOW_MS = 60_000;
 const DEFAULT_THINKING_BUDGET = 128;
 
 let cachedClient = null;
 let cachedApiKey = null;
 
-// Sliding-window client-side RPM throttle
+// Sliding-window client-side RPM throttle (counts only successful API calls)
 const requestTimestamps = [];
+let inFlightCount = 0;
 let throttleQueue = Promise.resolve();
 
 function getMaxRpm() {
   const raw = Number(process.env.GEMINI_MAX_RPM);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 8;
+}
+
+function pruneExpiredTimestamps(now = Date.now()) {
+  while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= RATE_WINDOW_MS) {
+    requestTimestamps.shift();
+  }
 }
 
 function getThinkingBudget() {
@@ -72,6 +79,35 @@ function createTimeoutError(message = `Gemini turn timed out after ${REQUEST_TIM
   return timeoutErr;
 }
 
+export async function waitForRpmSlots(requiredSlots = 1, signal = null) {
+  const run = async () => {
+    const maxRpm = getMaxRpm();
+    const needed = Math.max(1, Math.min(maxRpm, Math.floor(Number(requiredSlots) || 1)));
+    while (true) {
+      if (signal?.aborted) {
+        throw createTimeoutError();
+      }
+      const now = Date.now();
+      pruneExpiredTimestamps(now);
+      const free = maxRpm - (requestTimestamps.length + inFlightCount);
+      if (free >= needed) {
+        return;
+      }
+      const slotsToFree = needed - free;
+      let waitMs = 150;
+      if (requestTimestamps.length >= slotsToFree) {
+        const targetTimestamp = requestTimestamps[slotsToFree - 1];
+        waitMs = Math.max(50, RATE_WINDOW_MS - (now - targetTimestamp) + 50);
+      }
+      await sleep(waitMs, signal);
+    }
+  };
+
+  const pending = throttleQueue.then(run, run);
+  throttleQueue = pending.catch(() => {});
+  return pending;
+}
+
 async function acquireRateLimitSlot(deadlineMs, signal) {
   const run = async () => {
     const maxRpm = getMaxRpm();
@@ -80,14 +116,15 @@ async function acquireRateLimitSlot(deadlineMs, signal) {
         throw createTimeoutError();
       }
       const now = Date.now();
-      while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= RATE_WINDOW_MS) {
-        requestTimestamps.shift();
-      }
-      if (requestTimestamps.length < maxRpm) {
-        requestTimestamps.push(now);
+      pruneExpiredTimestamps(now);
+      if (requestTimestamps.length + inFlightCount < maxRpm) {
+        inFlightCount += 1;
         return;
       }
-      const waitMs = Math.max(50, RATE_WINDOW_MS - (now - requestTimestamps[0]) + 50);
+      const waitMs =
+        requestTimestamps.length > 0
+          ? Math.max(50, RATE_WINDOW_MS - (now - requestTimestamps[0]) + 50)
+          : 150;
       if (deadlineMs && now + waitMs >= deadlineMs) {
         throw createTimeoutError(
           `Gemini turn timeout (${REQUEST_TIMEOUT_MS}ms) exceeded while waiting ${waitMs}ms for RPM slot`
@@ -100,6 +137,13 @@ async function acquireRateLimitSlot(deadlineMs, signal) {
   const pending = throttleQueue.then(run, run);
   throttleQueue = pending.catch(() => {});
   return pending;
+}
+
+function releaseRateLimitSlot(succeeded) {
+  inFlightCount = Math.max(0, inFlightCount - 1);
+  if (succeeded) {
+    requestTimestamps.push(Date.now());
+  }
 }
 
 function getErrorStatus(err) {
@@ -155,9 +199,13 @@ async function callWithTimeout(client, params, deadlineMs, signal) {
   });
   apiPromise.catch(() => {});
 
+  let succeeded = false;
   try {
-    return await Promise.race([apiPromise, timeoutPromise]);
+    const result = await Promise.race([apiPromise, timeoutPromise]);
+    succeeded = true;
+    return result;
   } finally {
+    releaseRateLimitSlot(succeeded);
     if (timerId) clearTimeout(timerId);
     if (signal && onParentAbort) {
       signal.removeEventListener('abort', onParentAbort);
