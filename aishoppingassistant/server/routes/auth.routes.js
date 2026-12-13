@@ -12,6 +12,7 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -61,7 +62,7 @@ router.post('/register', validateRegisterInput, async (req, res) => {
     const name = req.body.name.trim();
     const email = req.body.email.trim().toLowerCase();
     const rawPassword = req.body.password;
-    const role = req.body.role === 'admin' ? 'admin' : 'customer';
+    const role = 'customer';
 
     // 1. Bcrypt password hashing (12 salt rounds)
     const hashedPassword = await bcrypt.hash(rawPassword, 12);
@@ -153,13 +154,9 @@ router.post('/login', validateLoginInput, async (req, res) => {
 
       let isMatch = false;
       if (user) {
-        if (user.role === 'admin' && (rawPassword === 'admin' || rawPassword === 'Admin@1234')) {
-          isMatch = true;
-        } else {
-          isMatch = await bcrypt.compare(rawPassword, user.password);
-        }
-      } else if (email === 'admin@shopai.com' && (rawPassword === 'admin' || rawPassword === 'Admin@1234')) {
-        const hashedPassword = await bcrypt.hash('admin', 12);
+        isMatch = await bcrypt.compare(rawPassword, user.password);
+      } else if (email === 'admin@shopai.com' && rawPassword === 'Admin@1234') {
+        const hashedPassword = await bcrypt.hash('Admin@1234', 12);
         user = await User.create({
           name: 'ShopAI Atelier Admin',
           email: 'admin@shopai.com',
@@ -191,13 +188,9 @@ router.post('/login', validateLoginInput, async (req, res) => {
 
     let isMatch = false;
     if (user) {
-      if (user.role === 'admin' && (rawPassword === 'admin' || rawPassword === 'Admin@1234')) {
-        isMatch = true;
-      } else {
-        isMatch = await bcrypt.compare(rawPassword, user.password);
-      }
-    } else if (email === 'admin@shopai.com' && (rawPassword === 'admin' || rawPassword === 'Admin@1234')) {
-      const hashedPassword = await bcrypt.hash('admin', 12);
+      isMatch = await bcrypt.compare(rawPassword, user.password);
+    } else if (email === 'admin@shopai.com' && rawPassword === 'Admin@1234') {
+      const hashedPassword = await bcrypt.hash('Admin@1234', 12);
       user = {
         id: 'usr_demo_admin',
         name: 'ShopAI Atelier Admin',
@@ -241,7 +234,13 @@ router.post('/login', validateLoginInput, async (req, res) => {
 router.get('/me', verifyToken, async (req, res) => {
   try {
     if (isDatabaseConnected()) {
-      const user = await User.findById(req.user.id);
+      let user = null;
+      if (mongoose.Types.ObjectId.isValid(req.user.id)) {
+        user = await User.findById(req.user.id);
+      }
+      if (!user && req.user.email) {
+        user = await User.findOne({ email: req.user.email.toLowerCase() });
+      }
       if (!user) {
         return res.status(404).json({ success: false, message: 'User profile not found.' });
       }
@@ -272,7 +271,16 @@ router.put('/profile', verifyToken, async (req, res) => {
       if (name) updateData.name = name.trim();
       if (address) updateData.address = address;
 
-      const user = await User.findByIdAndUpdate(req.user.id, updateData, { new: true, runValidators: true });
+      let user = null;
+      if (mongoose.Types.ObjectId.isValid(req.user.id)) {
+        user = await User.findByIdAndUpdate(req.user.id, updateData, { new: true, runValidators: true });
+      } else if (req.user.email) {
+        user = await User.findOneAndUpdate(
+          { email: req.user.email.toLowerCase() },
+          updateData,
+          { new: true, runValidators: true }
+        );
+      }
       if (!user) return res.status(404).json({ success: false, message: 'User not found' });
       return res.status(200).json({ success: true, message: 'Profile updated', user });
     }

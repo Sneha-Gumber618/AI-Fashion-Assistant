@@ -47,6 +47,7 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState('');
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
 
@@ -84,6 +85,7 @@ export default function Register() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setApiError('');
 
     const nextErrors = {
       name: validateField('name', name),
@@ -101,10 +103,16 @@ export default function Register() {
     }
 
     setLoading(true);
-    const ok = await register(name.trim(), email.trim(), password);
-    setLoading(false);
-
-    if (ok) navigate('/');
+    try {
+      const result = await register(name.trim(), email.trim(), password);
+      if (result?.success) {
+        navigate('/', { replace: true });
+      } else {
+        setApiError(result?.message || 'Registration failed. Please try again.');
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   const inputClass = (field) =>
@@ -132,6 +140,11 @@ export default function Register() {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          {apiError && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 text-xs text-red-700 font-sans">
+              {apiError}
+            </div>
+          )}
           <div>
             <label className="block text-[11px] font-mono uppercase tracking-wider text-mocha-600 mb-1">
               Full Name

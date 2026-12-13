@@ -170,10 +170,27 @@ app.use((req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-export async function startServer() {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+function validateJwtSecret() {
+  const secret = String(process.env.JWT_SECRET || '').trim();
+  if (!secret) {
+    console.error('\n[Startup Error] JWT_SECRET is missing in .env.');
+    console.error('Set JWT_SECRET to a random string of at least 32 characters (48+ recommended).');
+    console.error('Example generator: node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'hex\'))"\n');
     throw new Error('JWT_SECRET must be set to a unique secret of at least 32 characters in .env');
   }
+  if (secret === 'change-me-to-a-long-random-string') {
+    console.error('\n[Startup Error] JWT_SECRET is still using the insecure .env.example placeholder.');
+    console.error('Replace JWT_SECRET in .env with a unique random secret of at least 32 characters.\n');
+    throw new Error('JWT_SECRET must not use the default .env.example placeholder value');
+  }
+  if (secret.length < 32) {
+    console.error(`\n[Startup Error] JWT_SECRET is too short (${secret.length} chars; minimum 32 required).\n`);
+    throw new Error(`JWT_SECRET is too short (${secret.length} chars; minimum 32 required in .env)`);
+  }
+}
+
+export async function startServer() {
+  validateJwtSecret();
 
   await connectDatabase();
 

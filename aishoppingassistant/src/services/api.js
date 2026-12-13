@@ -29,13 +29,69 @@ api.interceptors.request.use(attachToken, (error) => Promise.reject(error));
 authApi.interceptors.request.use(attachToken, (error) => Promise.reject(error));
 
 const handleUnauthorized = (error) => {
-  if (error.response?.status === 401) {
-    localStorage.removeItem('shopai_auth_token');
-    localStorage.removeItem('shopai_user');
-    window.dispatchEvent(new CustomEvent('shopai:unauthorized'));
+  const status = error.response?.status;
+  const url = String(error.config?.url || '');
+  const isAuthAttempt = url.includes('/auth/login') || url.includes('/auth/register');
+  const hadAuthHeader = Boolean(error.config?.headers?.Authorization);
+
+  if (status === 401 && !isAuthAttempt && hadAuthHeader) {
+    const sentToken = String(error.config.headers.Authorization).replace(/^Bearer\s+/i, '');
+    const adminToken = localStorage.getItem('shopai_admin_token');
+    const userToken = localStorage.getItem('shopai_auth_token');
+
+    const clearedAdmin = Boolean(sentToken && sentToken === adminToken);
+    const clearedUser = Boolean(!sentToken || sentToken === userToken);
+
+    if (clearedAdmin) {
+      localStorage.removeItem('shopai_admin_token');
+      localStorage.removeItem('shopai_admin_user');
+    }
+    if (clearedUser) {
+      localStorage.removeItem('shopai_auth_token');
+      localStorage.removeItem('shopai_user');
+    }
+    window.dispatchEvent(
+      new CustomEvent('shopai:unauthorized', {
+        detail: { clearedAdmin, clearedUser },
+      })
+    );
   }
   return Promise.reject(error);
 };
+
+export function isServerUnreachableError(error) {
+  if (!error || error.response) return false;
+  return (
+    error.code === 'ERR_NETWORK' ||
+    error.code === 'ECONNABORTED' ||
+    error.code === 'ECONNREFUSED' ||
+    /network error|timeout|failed to fetch/i.test(String(error.message || ''))
+  );
+}
+
+export function classifyApiError(error, fallbackMessage = 'Request failed. Please try again.') {
+  if (isServerUnreachableError(error)) {
+    return {
+      unreachable: true,
+      code: 'SERVER_UNREACHABLE',
+      message:
+        'Server is not reachable. Please start the backend API (npm run server or npm run dev:all) and try again.',
+    };
+  }
+  const status = error?.response?.status;
+  const serverMsg = error?.response?.data?.message;
+  return {
+    unreachable: false,
+    status,
+    code:
+      status === 401
+        ? 'INVALID_CREDENTIALS'
+        : status === 400
+          ? 'VALIDATION_ERROR'
+          : 'API_ERROR',
+    message: serverMsg || fallbackMessage,
+  };
+}
 
 api.interceptors.response.use((res) => res, handleUnauthorized);
 authApi.interceptors.response.use((res) => res, handleUnauthorized);
@@ -50,8 +106,11 @@ export async function loginUserAPI({ email, password }) {
   return response.data;
 }
 
-export async function getMeAPI() {
-  const response = await authApi.get('/auth/me');
+export async function getMeAPI(tokenOverride = null) {
+  const config = tokenOverride
+    ? { headers: { Authorization: `Bearer ${tokenOverride}` } }
+    : undefined;
+  const response = await authApi.get('/auth/me', config);
   return response.data;
 }
 
