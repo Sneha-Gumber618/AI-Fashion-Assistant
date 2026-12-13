@@ -56,8 +56,9 @@ function scoreSystem(resultsByQuery, queries) {
   const recallAt5 = answerable.reduce((s, r) => s + r.recall5, 0) / count;
   const mrr = answerable.reduce((s, r) => s + r.mrr, 0) / count;
   const avgLatencyMs = resultsByQuery.reduce((s, r) => s + r.latencyMs, 0) / (resultsByQuery.length || 1);
+  const oosCorrect = outOfScope.reduce((s, v) => s + v, 0);
   const oosRejection = outOfScope.length
-    ? outOfScope.reduce((s, v) => s + v, 0) / outOfScope.length
+    ? oosCorrect / outOfScope.length
     : 1;
 
   return {
@@ -66,6 +67,7 @@ function scoreSystem(resultsByQuery, queries) {
     mrr,
     avgLatencyMs,
     oosRejection,
+    oosCorrect,
     answerableCount: answerable.length,
     oosCount: outOfScope.length
   };
@@ -158,6 +160,9 @@ async function main() {
   });
 
   console.log('\n' + section + '\n');
+  console.log(
+    `[eval:retrieval] Out-of-scope empty-result accuracy: RAG ${ragStats.oosCorrect}/${ragStats.oosCount}, Baseline ${baselineStats.oosCorrect}/${baselineStats.oosCount}`
+  );
   upsertEvalMarkdown(section);
   console.log(`[eval:retrieval] Updated ${EVAL_DOC_PATH}`);
 }
