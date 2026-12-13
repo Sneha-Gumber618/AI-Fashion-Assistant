@@ -42,6 +42,8 @@ export default function OrderDetail() {
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const ordersRef = React.useRef(orders);
+  ordersRef.current = orders;
 
   useEffect(() => {
     if ((isGuest || !isAuthenticated) && !isAdmin) {
@@ -75,7 +77,7 @@ export default function OrderDetail() {
       }
 
       // Local fallback lookup
-      const localMatch = orders.find(
+      const localMatch = ordersRef.current.find(
         (o) => String(o.orderId || o.id) === String(id)
       );
       if (active) {
@@ -97,7 +99,7 @@ export default function OrderDetail() {
     return () => {
       active = false;
     };
-  }, [id, isAuthenticated, isAdmin, orders]);
+  }, [id, isAuthenticated, isAdmin]);
 
   if (loading) {
     return (

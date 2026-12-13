@@ -4,28 +4,31 @@ import { Home, ArrowLeft } from 'lucide-react';
 
 export default function NotFound() {
   return (
-    <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-6">
-      <div className="text-8xl font-black text-rose-500/20 select-none">
+    <div className="max-w-xl mx-auto px-4 py-24 text-center space-y-6 animate-fade-in">
+      <div className="text-8xl font-serif font-light text-blush-400/60 select-none">
         404
       </div>
       <div>
-        <h1 className="text-3xl font-black text-slate-900 tracking-tight">
+        <span className="text-[10px] font-mono uppercase tracking-[0.25em] text-blush-700 font-bold block mb-1">
+          Atelier Concierge
+        </span>
+        <h1 className="font-serif text-3xl sm:text-4xl font-normal text-mocha-950 tracking-tight">
           Page Not Found
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-2 max-w-sm mx-auto">
+        <p className="text-xs sm:text-sm text-mocha-600 mt-2 max-w-sm mx-auto font-sans">
           The page or product link you followed does not seem to exist or may have moved.
         </p>
       </div>
-      <div className="flex gap-3 justify-center pt-2">
+      <div className="flex flex-wrap gap-3 justify-center pt-2">
         <Link
           to="/"
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md transition-all"
+          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-mocha-900 hover:bg-blush-600 text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider shadow-md transition-all"
         >
           <Home className="w-4 h-4" /> Go to Homepage
         </Link>
         <Link
           to="/products"
-          className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition-all"
+          className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white border border-mocha-300 hover:border-blush-400 text-mocha-800 font-semibold text-xs uppercase tracking-wider transition-all"
         >
           <ArrowLeft className="w-4 h-4" /> Browse Catalog
         </Link>

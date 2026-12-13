@@ -95,7 +95,7 @@ export default function NotificationBell() {
 
       {/* Amazon / Swiggy Notification Dropdown Panel */}
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-[92vw] sm:w-[420px] bg-[#FAF7F2] rounded-3xl shadow-2xl border border-mocha-200/90 z-50 overflow-hidden animate-slide-up">
+        <div className="fixed sm:absolute left-4 right-4 sm:left-auto sm:right-0 top-20 sm:top-auto sm:mt-2 w-auto sm:w-[420px] bg-[#FAF7F2] rounded-3xl shadow-2xl border border-mocha-200/90 z-50 overflow-hidden animate-slide-up">
           {/* Header */}
           <div className="p-4 bg-white border-b border-mocha-200/80 flex items-center justify-between">
             <div className="flex items-center gap-2">

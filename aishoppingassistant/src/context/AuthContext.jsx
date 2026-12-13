@@ -381,7 +381,12 @@ export function AuthProvider({ children }) {
       if (res?.success && res?.user) {
         updatedUser = res.user;
       }
-    } catch {
+    } catch (error) {
+      if (error?.response) {
+        const classified = classifyApiError(error, 'Could not update profile.');
+        showToast(classified.message, 'error');
+        return false;
+      }
       // Fall back to local state update when backend is unreachable
     }
 

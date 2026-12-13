@@ -239,7 +239,9 @@ async function runTests() {
 
     // Verify static serving of uploaded image
     const fileUrl = uploadData.data?.url;
-    const staticRes = await client.get(fileUrl.replace('/api', ''));
+    const staticRes = await axios.get(`http://localhost:${PORT}${fileUrl}`, {
+      validateStatus: () => true,
+    });
     assert(staticRes.status === 200, `Static file served successfully from Express: ${fileUrl}`);
 
     // List uploaded files
@@ -247,6 +249,13 @@ async function runTests() {
       headers: { Authorization: `Bearer ${customerToken}` },
     });
     assert(listRes.status === 200 && listRes.data.count > 0, 'GET /api/upload/files lists uploaded images');
+
+    // Cleanup uploaded test file
+    if (uploadData.data?.filename) {
+      await client.delete(`/upload/files/${encodeURIComponent(uploadData.data.filename)}`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+    }
   } catch (err) {
     assert(false, `Multer upload test failed: ${err.message}`);
   }

@@ -3,6 +3,14 @@ import { INITIAL_PRODUCTS } from '../data/products';
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
 
+export function getApiOrigin() {
+  try {
+    return new URL(BASE_URL, window.location.origin).origin;
+  } catch {
+    return 'http://localhost:5000';
+  }
+}
+
 export const api = axios.create({
   baseURL: BASE_URL,
   timeout: 6000,
@@ -141,14 +149,30 @@ export async function listUploadedFilesAPI() {
   return response.data;
 }
 
+function getClientCatalog() {
+  try {
+    const raw = localStorage.getItem('shopai_custom_products');
+    if (raw) {
+      const custom = JSON.parse(raw);
+      if (Array.isArray(custom) && custom.length > 0) {
+        const customIds = new Set(custom.map((p) => Number(p.id)));
+        return [...custom, ...INITIAL_PRODUCTS.filter((p) => !customIds.has(Number(p.id)))];
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...INITIAL_PRODUCTS];
+}
+
 export async function fetchProductsFromAPI(params = {}) {
   try {
     const response = await api.get('/products', { params });
     return response.data;
   } catch (err) {
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await new Promise((resolve) => setTimeout(resolve, 150));
 
-    let items = [...INITIAL_PRODUCTS];
+    let items = getClientCatalog();
 
     if (params.category && params.category !== 'all') {
       items = items.filter((p) => p.category.toLowerCase() === params.category.toLowerCase());
@@ -181,7 +205,9 @@ export async function fetchProductByIdFromAPI(id) {
     const response = await api.get(`/products/${id}`);
     return response.data;
   } catch (err) {
-    const product = INITIAL_PRODUCTS.find((item) => item.id === Number(id) || item.id === id);
+    const product = getClientCatalog().find(
+      (item) => Number(item.id) === Number(id) || String(item.id) === String(id)
+    );
     if (!product) {
       return { success: false, message: 'Product not found' };
     }

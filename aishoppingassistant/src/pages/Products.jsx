@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useProducts } from '../context/ProductContext';
 import ProductCard from '../components/product/ProductCard';
 import ProductFilter from '../components/product/ProductFilter';
@@ -15,19 +16,42 @@ export default function Products() {
     selectedCategory,
     setSelectedCategory,
     priceRange,
+    setPriceRange,
     minRating,
+    setMinRating,
+    inStockOnly,
+    setInStockOnly,
     sortBy,
     setSortBy,
     resetFilters
   } = useProducts();
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [layout, setLayout] = useState('grid');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+
+  const urlCategory = searchParams.get('category');
+
+  useEffect(() => {
+    if (urlCategory && urlCategory !== selectedCategory) {
+      setSelectedCategory(urlCategory);
+    }
+  }, [urlCategory]);
+
+  const handleResetFilters = () => {
+    resetFilters();
+    if (searchParams.has('category')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('category');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const hasActiveFilters =
     selectedCategory !== 'all' ||
     priceRange < 20000 ||
     minRating > 0 ||
+    inStockOnly ||
     Boolean(searchQuery.trim());
 
   return (
@@ -159,21 +183,47 @@ export default function Products() {
           {selectedCategory !== 'all' && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EBDDCD] border border-mocha-300 text-xs font-medium text-mocha-900">
               Category: {selectedCategory}
-              <button onClick={() => setSelectedCategory('all')}><X className="w-3 h-3 hover:text-mocha-900" /></button>
+              <button
+                onClick={() => {
+                  setSelectedCategory('all');
+                  if (searchParams.has('category')) {
+                    const next = new URLSearchParams(searchParams);
+                    next.delete('category');
+                    setSearchParams(next, { replace: true });
+                  }
+                }}
+                aria-label="Clear category filter"
+              >
+                <X className="w-3 h-3 hover:text-mocha-900" />
+              </button>
             </span>
           )}
           {priceRange < 20000 && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF0EE] border border-blush-200 text-xs font-medium text-mocha-900 font-mono">
               Under ₹{priceRange}
+              <button onClick={() => setPriceRange(20000)} aria-label="Clear price filter">
+                <X className="w-3 h-3 hover:text-mocha-900" />
+              </button>
             </span>
           )}
           {minRating > 0 && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FAF0EE] border border-blush-200 text-xs font-medium text-mocha-900 font-mono">
               {minRating}★ & above
+              <button onClick={() => setMinRating(0)} aria-label="Clear rating filter">
+                <X className="w-3 h-3 hover:text-mocha-900" />
+              </button>
+            </span>
+          )}
+          {inStockOnly && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900 font-mono">
+              In Stock Only
+              <button onClick={() => setInStockOnly(false)} aria-label="Clear stock filter">
+                <X className="w-3 h-3 hover:text-emerald-950" />
+              </button>
             </span>
           )}
           <button
-            onClick={resetFilters}
+            onClick={handleResetFilters}
             className="text-xs font-mono uppercase tracking-wider text-blush-700 hover:underline ml-2"
           >
             Clear All
@@ -231,7 +281,7 @@ export default function Products() {
                 We couldn't locate any items matching your search query "{searchQuery}". Try typing another word or resetting filters.
               </p>
               <button
-                onClick={resetFilters}
+                onClick={handleResetFilters}
                 className="px-6 py-3 rounded-full bg-mocha-900 hover:bg-blush-600 text-[#FAF7F2] text-xs uppercase tracking-wider font-semibold transition-colors"
               >
                 Reset All Refinements

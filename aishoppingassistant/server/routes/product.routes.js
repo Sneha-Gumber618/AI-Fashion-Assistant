@@ -14,13 +14,14 @@ import Product from '../models/Product.js';
 import { verifyToken, requireAdmin } from '../middleware/auth.middleware.js';
 import { validateProductInput } from '../middleware/validate.middleware.js';
 import { isDatabaseConnected } from '../config/database.js';
-import { INITIAL_PRODUCTS } from '../../src/data/products.js';
+import { fallbackProducts } from '../db/fallbackProducts.js';
 import { reindexProduct } from '../ai/retriever.js';
 
 const router = express.Router();
 
-// Fallback in-memory copy
-let fallbackProducts = [...INITIAL_PRODUCTS];
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 async function safeReindexProduct(id) {
   try {
@@ -33,14 +34,14 @@ async function safeReindexProduct(id) {
 // ─── GET /api/products ────────────────────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
-    const { search, category, minPrice, maxPrice, sort, inStockOnly } = req.query;
+    const { search, category, minPrice, maxPrice, minRating, sort, inStockOnly } = req.query;
 
     if (isDatabaseConnected()) {
       // 1. Build MongoDB filter object
       const filter = {};
 
       if (category && category !== 'all') {
-        filter.category = new RegExp(`^${category}$`, 'i');
+        filter.category = new RegExp(`^${escapeRegex(category)}$`, 'i');
       }
 
       if (minPrice || maxPrice) {
@@ -49,12 +50,16 @@ router.get('/', async (req, res) => {
         if (maxPrice) filter.price.$lte = Number(maxPrice);
       }
 
+      if (minRating) {
+        filter.rating = { $gte: Number(minRating) };
+      }
+
       if (inStockOnly === 'true') {
         filter.inStock = true;
       }
 
       if (search && search.trim()) {
-        const regex = new RegExp(search.trim(), 'i');
+        const regex = new RegExp(escapeRegex(search.trim()), 'i');
         filter.$or = [
           { name: regex },
           { description: regex },
@@ -99,6 +104,7 @@ router.get('/', async (req, res) => {
 
     if (minPrice) items = items.filter((p) => p.price >= Number(minPrice));
     if (maxPrice) items = items.filter((p) => p.price <= Number(maxPrice));
+    if (minRating) items = items.filter((p) => p.rating >= Number(minRating));
     if (inStockOnly === 'true') items = items.filter((p) => p.inStock);
 
     if (sort === 'price-low') items.sort((a, b) => a.price - b.price);

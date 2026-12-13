@@ -7,6 +7,7 @@ import express from 'express';
 import Product from '../models/Product.js';
 import { verifyToken } from '../middleware/auth.middleware.js';
 import { isDatabaseConnected } from '../config/database.js';
+import { fallbackProducts } from '../db/fallbackProducts.js';
 
 const router = express.Router();
 
@@ -87,12 +88,41 @@ router.post('/:id/reviews', verifyToken, async (req, res) => {
       });
     }
 
+    const product = fallbackProducts.find((p) => Number(p.id) === productId);
+    if (!product) {
+      return res.status(404).json({ success: false, message: 'Product not found.' });
+    }
+
+    if (!Array.isArray(product.reviews)) {
+      product.reviews = [];
+    }
+    product.reviews.unshift(newReview);
+    const count = product.reviews.length;
+    const avg =
+      count > 0
+        ? product.reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / count
+        : 0;
+    product.reviewsCount = count;
+    product.rating = Number(avg.toFixed(1));
+
+    try {
+      const retriever = await import('../ai/retriever.js');
+      if (typeof retriever?.reindexProduct === 'function') {
+        await retriever.reindexProduct(productId);
+      }
+    } catch {
+      // Optional AI reindex hook
+    }
+
     return res.status(201).json({
       success: true,
       message: 'Review recorded in offline mode.',
       source: 'fallback_store',
       data: {
         review: newReview,
+        rating: product.rating,
+        reviewsCount: product.reviewsCount,
+        reviews: product.reviews,
       },
     });
   } catch (error) {

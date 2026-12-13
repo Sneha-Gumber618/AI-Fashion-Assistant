@@ -24,7 +24,7 @@ export default function FloatingAiWidget() {
 
       {/* Floating Chat Drawer in Warm Pastel Palette */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 z-50 w-[95vw] sm:w-[420px] h-[580px] max-h-[85vh] bg-[#FAF7F2] rounded-3xl shadow-2xl border border-mocha-300/80 flex flex-col overflow-hidden animate-slide-up">
+        <div className="fixed bottom-4 right-3 sm:bottom-6 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[420px] h-[580px] max-h-[85vh] bg-[#FAF7F2] rounded-3xl shadow-2xl border border-mocha-300/80 flex flex-col overflow-hidden animate-slide-up">
           {/* Header */}
           <div className="bg-[#2C1D13] p-4 text-[#FAF7F2] flex items-center justify-between border-b border-mocha-800 shrink-0">
             <div className="flex items-center gap-3">
