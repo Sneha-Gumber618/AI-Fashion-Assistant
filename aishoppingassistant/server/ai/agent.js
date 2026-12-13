@@ -1,13 +1,14 @@
 import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { generateChatResponse } from './gemini.js';
+import { generateChatResponse, REQUEST_TIMEOUT_MS } from './gemini.js';
 import { SYSTEM_PROMPT } from './prompts.js';
 import { TOOL_DECLARATIONS, executeTool } from './tools.js';
 import { getProductById } from './retriever.js';
 import { getCachedResponse, setCachedResponse } from './cache.js';
 import { isDatabaseConnected } from '../config/database.js';
 
-const MAX_TOOL_ROUNDS = 4;
+const MAX_TOOL_ROUNDS = 3;
+const TURN_TIMEOUT_MS = REQUEST_TIMEOUT_MS;
 const MAX_HISTORY_TURNS = 6; // 6 turns = 12 messages (user + model)
 const MAX_RECOMMENDED_PRODUCTS = 4;
 
@@ -502,6 +503,18 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
   const hasApiKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
 
   if (hasApiKey) {
+    const turnDeadline = Date.now() + TURN_TIMEOUT_MS;
+    const turnController = new AbortController();
+    const turnTimer = setTimeout(() => turnController.abort(), TURN_TIMEOUT_MS);
+
+    const assertWithinTurnBudget = () => {
+      if (Date.now() >= turnDeadline || turnController.signal.aborted) {
+        const timeoutErr = new Error(`Gemini turn timed out after ${TURN_TIMEOUT_MS}ms`);
+        timeoutErr.code = 'ETIMEDOUT';
+        throw timeoutErr;
+      }
+    };
+
     try {
       const contents = [
         ...history.map((m) => ({
@@ -512,10 +525,13 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
       ];
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+        assertWithinTurnBudget();
         const res = await generateChatResponse({
           contents,
           systemInstruction: SYSTEM_PROMPT,
           toolDeclarations: TOOL_DECLARATIONS,
+          deadlineMs: turnDeadline,
+          signal: turnController.signal,
         });
 
         inputTokens += res.usage.inputTokens;
@@ -534,6 +550,7 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
 
         const functionResponseParts = [];
         for (const fc of res.functionCalls) {
+          assertWithinTurnBudget();
           toolsUsed.push(fc.name);
           const toolOut = await executeTool(fc.name, fc.args || {}, { user });
 
@@ -563,10 +580,13 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
       }
 
       if (!rawReply) {
+        assertWithinTurnBudget();
         const finalRes = await generateChatResponse({
           contents,
           systemInstruction: SYSTEM_PROMPT,
           toolDeclarations: [],
+          deadlineMs: turnDeadline,
+          signal: turnController.signal,
         });
         inputTokens += finalRes.usage.inputTokens;
         outputTokens += finalRes.usage.outputTokens;
@@ -575,6 +595,8 @@ export async function runAgent({ sessionId = 'default', message, user = null }) 
     } catch (err) {
       console.warn('[Agent] Gemini failed, switching to deterministic fallback:', err?.message || err);
       fallbackUsed = true;
+    } finally {
+      clearTimeout(turnTimer);
     }
   } else {
     fallbackUsed = true;

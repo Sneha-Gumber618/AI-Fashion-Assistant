@@ -1,7 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 
-const REQUEST_TIMEOUT_MS = 12_000;
+export const REQUEST_TIMEOUT_MS = 12_000;
 const RATE_WINDOW_MS = 60_000;
+const DEFAULT_THINKING_BUDGET = 128;
 
 let cachedClient = null;
 let cachedApiKey = null;
@@ -13,6 +14,17 @@ let throttleQueue = Promise.resolve();
 function getMaxRpm() {
   const raw = Number(process.env.GEMINI_MAX_RPM);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 8;
+}
+
+function getThinkingBudget() {
+  const raw = process.env.GEMINI_THINKING_BUDGET;
+  if (raw !== undefined && raw !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return Math.floor(parsed);
+    }
+  }
+  return DEFAULT_THINKING_BUDGET;
 }
 
 export function getGeminiClient() {
@@ -34,14 +46,39 @@ export function getGeminiClient() {
   return cachedClient;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+  if (!signal) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+  if (signal.aborted) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
-async function acquireRateLimitSlot() {
+function createTimeoutError(message = `Gemini turn timed out after ${REQUEST_TIMEOUT_MS}ms`) {
+  const timeoutErr = new Error(message);
+  timeoutErr.code = 'ETIMEDOUT';
+  return timeoutErr;
+}
+
+async function acquireRateLimitSlot(deadlineMs, signal) {
   const run = async () => {
     const maxRpm = getMaxRpm();
     while (true) {
+      if (signal?.aborted) {
+        throw createTimeoutError();
+      }
       const now = Date.now();
       while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= RATE_WINDOW_MS) {
         requestTimestamps.shift();
@@ -51,7 +88,12 @@ async function acquireRateLimitSlot() {
         return;
       }
       const waitMs = Math.max(50, RATE_WINDOW_MS - (now - requestTimestamps[0]) + 50);
-      await sleep(waitMs);
+      if (deadlineMs && now + waitMs >= deadlineMs) {
+        throw createTimeoutError(
+          `Gemini turn timeout (${REQUEST_TIMEOUT_MS}ms) exceeded while waiting ${waitMs}ms for RPM slot`
+        );
+      }
+      await sleep(waitMs, signal);
     }
   };
 
@@ -78,42 +120,63 @@ function isServiceUnavailableError(err) {
   return msg.includes('503') || msg.includes('unavailable') || msg.includes('overloaded');
 }
 
-async function callWithTimeout(client, params) {
-  await acquireRateLimitSlot();
+async function callWithTimeout(client, params, deadlineMs, signal) {
+  await acquireRateLimitSlot(deadlineMs, signal);
+
+  const remainingMs = deadlineMs
+    ? Math.min(REQUEST_TIMEOUT_MS, deadlineMs - Date.now())
+    : REQUEST_TIMEOUT_MS;
+  if (remainingMs <= 0 || signal?.aborted) {
+    throw createTimeoutError();
+  }
 
   const controller = new AbortController();
   let timerId = null;
+  let onParentAbort = null;
 
   const timeoutPromise = new Promise((_, reject) => {
-    timerId = setTimeout(() => {
+    const abortWithTimeout = () => {
       controller.abort();
-      const timeoutErr = new Error(`Gemini request timed out after ${REQUEST_TIMEOUT_MS}ms`);
-      timeoutErr.code = 'ETIMEDOUT';
-      reject(timeoutErr);
-    }, REQUEST_TIMEOUT_MS);
+      reject(createTimeoutError());
+    };
+    timerId = setTimeout(abortWithTimeout, remainingMs);
+    if (signal) {
+      onParentAbort = abortWithTimeout;
+      signal.addEventListener('abort', onParentAbort, { once: true });
+    }
   });
 
+  const apiPromise = client.models.generateContent({
+    ...params,
+    config: {
+      ...params.config,
+      abortSignal: controller.signal,
+    },
+  });
+  apiPromise.catch(() => {});
+
   try {
-    const apiPromise = client.models.generateContent({
-      ...params,
-      config: {
-        ...params.config,
-        abortSignal: controller.signal,
-      },
-    });
     return await Promise.race([apiPromise, timeoutPromise]);
   } finally {
     if (timerId) clearTimeout(timerId);
+    if (signal && onParentAbort) {
+      signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 
-async function callModelWithSingleRetry(client, model, payload) {
+async function callModelWithSingleRetry(client, model, payload, deadlineMs, signal) {
   try {
-    return await callWithTimeout(client, { model, ...payload });
+    return await callWithTimeout(client, { model, ...payload }, deadlineMs, signal);
   } catch (err) {
     if (isRateLimitError(err) || isServiceUnavailableError(err)) {
-      await sleep(isRateLimitError(err) ? 1200 : 700);
-      return await callWithTimeout(client, { model, ...payload });
+      const retryDelayMs = isRateLimitError(err) ? 1200 : 700;
+      const remainingMs = deadlineMs ? deadlineMs - Date.now() : REQUEST_TIMEOUT_MS;
+      if (signal?.aborted || remainingMs <= retryDelayMs + 500) {
+        throw err;
+      }
+      await sleep(retryDelayMs, signal);
+      return await callWithTimeout(client, { model, ...payload }, deadlineMs, signal);
     }
     throw err;
   }
@@ -131,24 +194,28 @@ function extractText(response) {
 }
 
 /**
- * Call Gemini with function calling, 12s timeout, RPM throttle, single retry on 429/503,
- * and automatic fallback from GEMINI_CHAT_MODEL to GEMINI_FALLBACK_MODEL on 429.
+ * Call Gemini with function calling, a turn-level 12s deadline, RPM throttle,
+ * low thinking budget, single retry on 429/503, and fallback model on 429.
  */
 export async function generateChatResponse({
   contents,
   systemInstruction,
   toolDeclarations = [],
   temperature = 0.3,
+  deadlineMs,
+  signal,
 }) {
   const client = getGeminiClient();
   const primaryModel = (process.env.GEMINI_CHAT_MODEL || 'gemini-3.6-flash').trim();
   const fallbackModel = (process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.1-flash-lite').trim();
+  const effectiveDeadlineMs = deadlineMs || Date.now() + REQUEST_TIMEOUT_MS;
 
   const payload = {
     contents,
     config: {
       systemInstruction,
       temperature,
+      thinkingConfig: { thinkingBudget: getThinkingBudget() },
       ...(toolDeclarations.length > 0
         ? { tools: [{ functionDeclarations: toolDeclarations }] }
         : {}),
@@ -159,11 +226,24 @@ export async function generateChatResponse({
   let modelUsed = primaryModel;
 
   try {
-    response = await callModelWithSingleRetry(client, primaryModel, payload);
+    response = await callModelWithSingleRetry(
+      client,
+      primaryModel,
+      payload,
+      effectiveDeadlineMs,
+      signal
+    );
   } catch (err) {
-    if (isRateLimitError(err) && fallbackModel && fallbackModel !== primaryModel) {
+    const hasFallbackBudget = !signal?.aborted && effectiveDeadlineMs - Date.now() > 500;
+    if (isRateLimitError(err) && fallbackModel && fallbackModel !== primaryModel && hasFallbackBudget) {
       modelUsed = fallbackModel;
-      response = await callModelWithSingleRetry(client, fallbackModel, payload);
+      response = await callModelWithSingleRetry(
+        client,
+        fallbackModel,
+        payload,
+        effectiveDeadlineMs,
+        signal
+      );
     } else {
       throw err;
     }
