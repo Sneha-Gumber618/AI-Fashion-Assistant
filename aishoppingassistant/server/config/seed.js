@@ -152,7 +152,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     dotenv.config();
     const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/shopai';
     mongoose
-      .connect(uri)
+      .connect(uri, { serverSelectionTimeoutMS: 5000 })
       .then(async () => {
         console.log(`[Seed] Connected to MongoDB at ${uri}`);
         await seedDatabase();

@@ -20,35 +20,38 @@ ShopAI is a full-stack e-commerce storefront and conversational AI shopping assi
 
 ## 🚀 Quick Start Guide
 
+### 3-Command Quick Start
+```powershell
+cd aishoppingassistant && npm install
+copy .env.example .env   # set JWT_SECRET to a 48+ char random string
+npm run dev:all          # starts API (http://localhost:5000) & UI (http://localhost:5173)
+```
+
+> **Optional Seeding & Offline Mode**: Run `npm run seed` to pre-populate MongoDB & fallback users. If MongoDB is unavailable, the backend automatically uses resilient fallback storage. To test the chat UI without a live backend, set `VITE_CHAT_MOCK=true`.
+
 ### 1. Environment Configuration
-Ensure `aishoppingassistant/.env` is configured:
+Ensure `aishoppingassistant/.env` is configured (`JWT_SECRET` must be at least 32 characters; 48+ recommended):
 ```env
 PORT=5000
 NODE_ENV=development
 MONGODB_URI=mongodb://127.0.0.1:27017/shopai
-JWT_SECRET=<at-least-32-char-secret>
+JWT_SECRET=<48+-char-random-secret>
 JWT_EXPIRES_IN=7d
 GEMINI_API_KEY=<optional-server-side-gemini-key>
 ```
 
-> **Offline / Fallback Mode**: If MongoDB is unavailable, the backend falls back to in-memory/JSON storage automatically. To test the chat UI without a live backend, set `VITE_CHAT_MOCK=true`.
-
-### 2. Install & Run Backend Server (Node.js + Express)
+### 2. Run Individually (Alternative to `npm run dev:all`)
+Backend API (`http://localhost:5000`, health at `/api/health`):
 ```powershell
 cd aishoppingassistant
-npm install
+npm run seed
 npm run server
 ```
-* Server URL: **http://localhost:5000**
-* Health Status: **http://localhost:5000/api/health**
-
-### 3. Run Frontend (React + Vite)
-In a second terminal:
+Frontend (`http://localhost:5173`):
 ```powershell
 cd aishoppingassistant
 npm run dev
 ```
-* Storefront UI: **http://localhost:5173**
 
 ### 4. Build, Test & AI Evaluation Scripts
 ```powershell

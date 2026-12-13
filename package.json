@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "npm --prefix aishoppingassistant run dev",
+    "dev:all": "npm --prefix aishoppingassistant run dev:all",
     "build": "npm --prefix aishoppingassistant run build",
     "server": "npm --prefix aishoppingassistant run server",
     "start": "npm --prefix aishoppingassistant run start",
