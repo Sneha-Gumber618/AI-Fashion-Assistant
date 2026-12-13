@@ -15,11 +15,20 @@ import { verifyToken, requireAdmin } from '../middleware/auth.middleware.js';
 import { validateProductInput } from '../middleware/validate.middleware.js';
 import { isDatabaseConnected } from '../config/database.js';
 import { INITIAL_PRODUCTS } from '../../src/data/products.js';
+import { reindexProduct } from '../ai/retriever.js';
 
 const router = express.Router();
 
 // Fallback in-memory copy
 let fallbackProducts = [...INITIAL_PRODUCTS];
+
+async function safeReindexProduct(id) {
+  try {
+    await reindexProduct(id);
+  } catch (err) {
+    console.warn(`[Products] Reindex skipped for product ${id}:`, err?.message || err);
+  }
+}
 
 // ─── GET /api/products ────────────────────────────────────────────────────────
 router.get('/', async (req, res) => {
@@ -158,6 +167,7 @@ router.post('/', verifyToken, requireAdmin, validateProductInput, async (req, re
 
     if (isDatabaseConnected()) {
       const created = await Product.create(productPayload);
+      await safeReindexProduct(created.id);
       return res.status(201).json({
         success: true,
         message: 'Product registered successfully in MongoDB!',
@@ -166,6 +176,7 @@ router.post('/', verifyToken, requireAdmin, validateProductInput, async (req, re
     }
 
     fallbackProducts.unshift(productPayload);
+    await safeReindexProduct(newId);
     return res.status(201).json({
       success: true,
       message: 'Product registered successfully in catalog!',
@@ -190,6 +201,7 @@ router.put('/:id', verifyToken, requireAdmin, async (req, res) => {
       if (!updated) {
         return res.status(404).json({ success: false, message: 'Product not found.' });
       }
+      await safeReindexProduct(id);
       return res.status(200).json({
         success: true,
         message: 'Product updated successfully in MongoDB!',
@@ -203,6 +215,7 @@ router.put('/:id', verifyToken, requireAdmin, async (req, res) => {
     }
 
     fallbackProducts[index] = { ...fallbackProducts[index], ...req.body, id };
+    await safeReindexProduct(id);
     return res.status(200).json({
       success: true,
       message: 'Product updated successfully!',
@@ -224,6 +237,7 @@ router.delete('/:id', verifyToken, requireAdmin, async (req, res) => {
       if (!deleted) {
         return res.status(404).json({ success: false, message: 'Product not found.' });
       }
+      await safeReindexProduct(id);
       return res.status(200).json({
         success: true,
         message: 'Product deleted successfully from MongoDB!',
@@ -237,6 +251,7 @@ router.delete('/:id', verifyToken, requireAdmin, async (req, res) => {
     }
 
     const removed = fallbackProducts.splice(index, 1);
+    await safeReindexProduct(id);
     return res.status(200).json({
       success: true,
       message: 'Product removed from catalog.',

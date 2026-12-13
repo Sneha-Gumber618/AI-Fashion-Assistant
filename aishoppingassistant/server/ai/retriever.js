@@ -6,6 +6,7 @@ import { isDbConnected, loadStoredChunks, replaceProductChunks } from '../models
 const MAX_LRU_SIZE = 100;
 const SEMANTIC_WEIGHT = 0.7;
 const KEYWORD_WEIGHT = 0.3;
+const MIN_SCORE_THRESHOLD = 0.3;
 
 const STOP_WORDS = new Set([
   'a', 'an', 'the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of',
@@ -282,7 +283,7 @@ async function reindexProduct(id) {
  * Hybrid semantic + keyword product search with metadata filtering first.
  * Never throws.
  */
-async function searchProducts({ query = '', filters = {}, k = 5 } = {}) {
+async function searchProducts({ query = '', filters = {}, k = 5, minScore = MIN_SCORE_THRESHOLD } = {}) {
   try {
     const limit = Math.max(1, Number(k) || 5);
     const catalog = await loadCatalog();
@@ -364,13 +365,14 @@ async function searchProducts({ query = '', filters = {}, k = 5 } = {}) {
       };
     });
 
-    const nonZero = scored.filter((item) => item.score > 0);
-    nonZero.sort((a, b) => {
+    const threshold = Number.isFinite(Number(minScore)) ? Number(minScore) : MIN_SCORE_THRESHOLD;
+    const relevant = scored.filter((item) => item.score >= threshold);
+    relevant.sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score;
       return Number(b.rating || 0) - Number(a.rating || 0);
     });
 
-    return nonZero.slice(0, limit);
+    return relevant.slice(0, limit);
   } catch {
     return [];
   }
