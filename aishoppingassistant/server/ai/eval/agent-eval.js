@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { runAgent, deleteSessionHistory } from '../agent.js';
+import { waitForRpmSlots } from '../gemini.js';
 import { clearAgentCache } from '../cache.js';
 import { loadCatalog } from '../retriever.js';
 
@@ -125,6 +126,10 @@ async function main() {
 
   console.log(`\n[eval:agent] Running ${scenarios.length} scenarios in mode: ${modeLabel}\n`);
 
+  const totalPlannedTurns = scenarios.reduce(
+    (sum, s) => sum + (Array.isArray(s.turns) ? s.turns.length : 0),
+    0
+  );
   const turnLatencies = [];
   const turnTokens = [];
   let cacheHits = 0;
@@ -135,6 +140,12 @@ async function main() {
   let totalHallucinations = 0;
 
   for (const scenario of scenarios) {
+    if (hasApiKey) {
+      const turnCount = Array.isArray(scenario.turns) ? scenario.turns.length : 1;
+      const expectedCalls = scenario.expectTool === null ? turnCount : turnCount * 2;
+      await waitForRpmSlots(expectedCalls);
+    }
+
     const sessionId = `eval-${scenario.id}-${Date.now()}`;
     const allToolsCalled = [];
     let lastResult = null;
@@ -150,7 +161,17 @@ async function main() {
       turnLatencies.push(res.meta.latencyMs);
       turnTokens.push(res.usage?.totalTokens || 0);
       if (res.meta.cached) cacheHits += 1;
-      if (res.meta.fallback) fallbackCount += 1;
+      if (res.meta.fallback) {
+        fallbackCount += 1;
+        if (hasApiKey && totalPlannedTurns > 0 && fallbackCount / totalPlannedTurns > 0.2) {
+          await deleteSessionHistory(sessionId);
+          throw new Error(
+            `Aborting Gemini eval: fallback % would exceed 20% (${fallbackCount}/${totalPlannedTurns} turns = ${formatPct(
+              fallbackCount / totalPlannedTurns
+            )} fell back after ${totalTurns} executed turns).`
+          );
+        }
+      }
       allToolsCalled.push(...(res.meta.toolsUsed || []));
     }
 
@@ -191,12 +212,26 @@ async function main() {
   console.log(`Cache Hit %:                   ${formatPct(cacheHitRate)}`);
   console.log(`Fallback %:                    ${formatPct(fallbackRate)}\n`);
 
-  upsertAgentSection(rowLine, {
-    dateStr,
-    scenarioCount: scenarios.length,
-    turnCount: totalTurns,
-  });
-  console.log(`[eval:agent] Updated ${EVAL_DOC_PATH}`);
+  if (hasApiKey && fallbackRate > 0.2) {
+    throw new Error(
+      `Aborting Gemini eval: fallback % exceeded 20% (${fallbackCount}/${totalTurns} turns = ${formatPct(fallbackRate)}).`
+    );
+  }
+
+  if (!hasApiKey || fallbackCount === 0) {
+    upsertAgentSection(rowLine, {
+      dateStr,
+      scenarioCount: scenarios.length,
+      turnCount: totalTurns,
+    });
+    console.log(`[eval:agent] Updated ${EVAL_DOC_PATH}`);
+  } else {
+    console.log(
+      `[eval:agent] Skipping ${EVAL_DOC_PATH} update for Gemini run because fallback % was ${formatPct(
+        fallbackRate
+      )} (must be 0.0% to record Gemini row).`
+    );
+  }
 }
 
 main().catch((err) => {

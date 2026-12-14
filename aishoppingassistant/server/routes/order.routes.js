@@ -70,6 +70,14 @@ function canAccessOrder(order, user) {
   return Boolean(matchesId || matchesEmail);
 }
 
+function normalizePaymentMethod(method) {
+  const m = String(method || '').trim().toLowerCase();
+  if (m === 'card') return 'Card';
+  if (m === 'cod' || m === 'cash on delivery') return 'Cash on Delivery';
+  if (m === 'net banking' || m === 'netbanking') return 'Net Banking';
+  return 'UPI';
+}
+
 // ─── POST /api/orders ─────────────────────────────────────────────────────────
 router.post('/', async (req, res) => {
   try {
@@ -95,7 +103,7 @@ router.post('/', async (req, res) => {
       items,
       totalAmount: calculatedTotal,
       shippingAddress: shippingAddress || {},
-      paymentMethod: paymentMethod || 'UPI',
+      paymentMethod: normalizePaymentMethod(paymentMethod),
       status: 'Confirmed',
     };
 
@@ -144,8 +152,11 @@ router.get('/', verifyToken, async (req, res) => {
 
     let orders = [...fallbackOrders];
     if (!isAdmin) {
+      const userEmailLower = String(req.user.email || '').toLowerCase();
       orders = orders.filter(
-        (o) => o.userId === req.user.id || o.userEmail === req.user.email
+        (o) =>
+          (o.userId && String(o.userId) === String(req.user.id)) ||
+          (o.userEmail && o.userEmail.toLowerCase() === userEmailLower)
       );
     }
 
@@ -221,7 +232,7 @@ router.put('/:id/status', verifyToken, requireAdmin, async (req, res) => {
       const updated = await Order.findOneAndUpdate(
         { orderId: id },
         { status },
-        { new: true }
+        { new: true, runValidators: true }
       );
       if (!updated) return res.status(404).json({ success: false, message: 'Order not found.' });
       return res.status(200).json({ success: true, message: 'Order status updated', data: updated });

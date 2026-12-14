@@ -25,13 +25,15 @@ export default function AdminLogin() {
     setErrorMsg('');
     setLoading(true);
 
-    const result = await adminLogin(email, password);
-    setLoading(false);
-
-    if (result.success) {
-      navigate('/admin');
-    } else {
-      setErrorMsg(result.message || 'Invalid administrator credentials. Access restricted.');
+    try {
+      const result = await adminLogin(email, password);
+      if (result.success) {
+        navigate('/admin', { replace: true });
+      } else {
+        setErrorMsg(result.message || 'Invalid administrator credentials. Access restricted.');
+      }
+    } finally {
+      setLoading(false);
     }
   };
 

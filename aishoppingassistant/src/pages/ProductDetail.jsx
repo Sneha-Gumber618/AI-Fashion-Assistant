@@ -30,7 +30,7 @@ export default function ProductDetail() {
   const { addToCart } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
   const { showToast } = useNotification();
-  const { isGuest, isAuthenticated } = useAuth();
+  const { isGuest, isAuthenticated, currentUser } = useAuth();
 
   useEffect(() => {
     if (isGuest || !isAuthenticated) {
@@ -49,7 +49,7 @@ export default function ProductDetail() {
 
   // New Review Form Controlled State
   const [newReview, setNewReview] = useState({
-    user: '',
+    user: currentUser?.name || '',
     rating: 5,
     comment: ''
   });
@@ -57,31 +57,56 @@ export default function ProductDetail() {
   const [submittingReview, setSubmittingReview] = useState(false);
 
   useEffect(() => {
+    if (currentUser?.name && !newReview.user) {
+      setNewReview((prev) => ({ ...prev, user: currentUser.name }));
+    }
+  }, [currentUser?.name]);
+
+  useEffect(() => {
+    if (isGuest || !isAuthenticated) {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
     async function getProduct() {
       setLoading(true);
       setError(null);
       try {
         const response = await fetchProductByIdFromAPI(id);
-        const item = response.data;
+        const item = response?.data;
+        if (!active) return;
+        if (!item) {
+          setError(response?.message || 'Product not found');
+          return;
+        }
         setProduct(item);
         setSelectedImage(item.image);
         setReviewsList(item.reviews || []);
 
         const allRes = await fetchProductsFromAPI({ category: item.category });
+        if (!active) return;
         const related = (allRes.data || [])
-          .filter((p) => p.id !== item.id)
+          .filter((p) => Number(p.id) !== Number(item.id))
           .slice(0, 4);
         setRelatedProducts(related);
       } catch (err) {
-        setError(err.message || 'Product not found');
+        if (active) setError(err.message || 'Product not found');
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
 
     getProduct();
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [id]);
+    return () => {
+      active = false;
+    };
+  }, [id, isGuest, isAuthenticated]);
+
+  if (isGuest || !isAuthenticated) {
+    return null;
+  }
 
   if (loading) {
     return (
@@ -141,15 +166,56 @@ export default function ProductDetail() {
 
     const reviewObj = {
       id: Date.now(),
-      user: newReview.user,
+      user: newReview.user.trim(),
       rating: newReview.rating,
       date: 'Just now',
-      comment: newReview.comment
+      comment: newReview.comment.trim(),
     };
 
-    setSubmittingReview(true); try { const res = await addProductReviewAPI(product.id, { user: reviewObj.user, rating: reviewObj.rating, comment: reviewObj.comment }); if (res?.success && res?.data?.reviews) { setReviewsList(res.data.reviews); setProduct((prev) => ({ ...prev, rating: res.data.rating ?? prev.rating, reviewsCount: res.data.reviewsCount ?? res.data.reviews.length })); } else { const next = [res?.data?.review || reviewObj, ...reviewsList]; const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length; setReviewsList(next); setProduct((prev) => ({ ...prev, rating: Number(avg.toFixed(1)), reviewsCount: next.length })); } } catch { const next = [reviewObj, ...reviewsList]; const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length; setReviewsList(next); setProduct((prev) => ({ ...prev, rating: Number(avg.toFixed(1)), reviewsCount: next.length })); } finally { setSubmittingReview(false); }
-    setNewReview({ user: '', rating: 5, comment: '' });
-    showToast('Thank you! Your verified note has been published.', 'success');
+    setSubmittingReview(true);
+    try {
+      const res = await addProductReviewAPI(product.id, {
+        user: reviewObj.user,
+        rating: reviewObj.rating,
+        comment: reviewObj.comment,
+      });
+      if (res?.success && res?.data?.reviews) {
+        setReviewsList(res.data.reviews);
+        setProduct((prev) => ({
+          ...prev,
+          rating: res.data.rating ?? prev.rating,
+          reviewsCount: res.data.reviewsCount ?? res.data.reviews.length,
+        }));
+      } else {
+        const next = [res?.data?.review || reviewObj, ...reviewsList];
+        const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length;
+        setReviewsList(next);
+        setProduct((prev) => ({
+          ...prev,
+          rating: Number(avg.toFixed(1)),
+          reviewsCount: next.length,
+        }));
+      }
+      setNewReview((prev) => ({ user: currentUser?.name || prev.user, rating: 5, comment: '' }));
+      showToast('Thank you! Your verified note has been published.', 'success');
+    } catch (err) {
+      if (err?.response) {
+        showToast(err.response.data?.message || 'Could not publish review.', 'error');
+        return;
+      }
+      const next = [reviewObj, ...reviewsList];
+      const avg = next.reduce((s, r) => s + Number(r.rating || 0), 0) / next.length;
+      setReviewsList(next);
+      setProduct((prev) => ({
+        ...prev,
+        rating: Number(avg.toFixed(1)),
+        reviewsCount: next.length,
+      }));
+      setNewReview((prev) => ({ user: currentUser?.name || prev.user, rating: 5, comment: '' }));
+      showToast('Review saved locally (offline mode).', 'success');
+    } finally {
+      setSubmittingReview(false);
+    }
   };
 
   return (
@@ -225,9 +291,15 @@ export default function ProductDetail() {
               <span className="text-[10px] font-mono font-bold uppercase tracking-[0.2em] text-blush-700 bg-blush-100 px-3 py-1 rounded-full">
                 {product.category}
               </span>
-              <span className="text-xs font-medium text-emerald-800 flex items-center gap-1 font-mono">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> In Stock ({product.stockCount || 20} available)
-              </span>
+              {product.inStock !== false && (product.stockCount ?? 20) > 0 ? (
+                <span className="text-xs font-medium text-emerald-800 flex items-center gap-1 font-mono">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> In Stock ({product.stockCount ?? 20} available)
+                </span>
+              ) : (
+                <span className="text-xs font-medium text-rose-700 flex items-center gap-1 font-mono">
+                  Out of Stock
+                </span>
+              )}
             </div>
 
             <h1 className="font-serif text-3xl sm:text-4xl font-normal text-mocha-950 tracking-tight">
@@ -307,15 +379,19 @@ export default function ProductDetail() {
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
               <button
                 onClick={handleAddToCart}
-                className="flex-1 flex items-center justify-center gap-2 px-6 py-4 rounded-full bg-mocha-900 hover:bg-mocha-800 text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider shadow-md hover:scale-[1.01] active:scale-98 transition-all"
+                disabled={product.inStock === false || (product.stockCount ?? 20) <= 0}
+                className="flex-1 flex items-center justify-center gap-2 px-6 py-4 rounded-full bg-mocha-900 hover:bg-mocha-800 disabled:opacity-45 disabled:cursor-not-allowed text-[#FAF7F2] font-semibold text-xs uppercase tracking-wider shadow-md hover:scale-[1.01] active:scale-98 transition-all"
               >
                 <ShoppingBag className="w-4 h-4" />
-                Add to Bag ({quantity})
+                {product.inStock === false || (product.stockCount ?? 20) <= 0
+                  ? 'Out of Stock'
+                  : `Add to Bag (${quantity})`}
               </button>
 
               <button
                 onClick={handleBuyNow}
-                className="flex-1 flex items-center justify-center gap-2 px-6 py-4 rounded-full bg-blush-600 hover:bg-blush-700 text-white font-semibold text-xs uppercase tracking-wider shadow-md hover:scale-[1.01] active:scale-98 transition-all"
+                disabled={product.inStock === false || (product.stockCount ?? 20) <= 0}
+                className="flex-1 flex items-center justify-center gap-2 px-6 py-4 rounded-full bg-blush-600 hover:bg-blush-700 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-xs uppercase tracking-wider shadow-md hover:scale-[1.01] active:scale-98 transition-all"
               >
                 <Zap className="w-4 h-4" />
                 Instant Checkout
@@ -346,7 +422,7 @@ export default function ProductDetail() {
 
       {/* Tabs: Specs & Reviews */}
       <div className="pt-8 border-t border-mocha-200">
-        <div className="flex border-b border-mocha-200 gap-8">
+        <div className="flex border-b border-mocha-200 gap-4 sm:gap-8 overflow-x-auto">
           <button
             onClick={() => setActiveTab('features')}
             className={`pb-3 text-xs font-mono uppercase tracking-[0.2em] font-bold transition-colors relative ${
@@ -392,16 +468,22 @@ export default function ProductDetail() {
                   Client Impressions
                 </h3>
 
-                {reviewsList.map((rev) => (
-                  <div key={rev.id} className="p-5 bg-white rounded-3xl border border-mocha-200/80 shadow-2xs space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="font-serif font-bold text-sm text-mocha-900">{rev.user}</span>
-                      <span className="text-[10px] font-mono text-mocha-400 uppercase">{rev.date}</span>
+                {reviewsList.length === 0 ? (
+                  <p className="text-xs text-mocha-500 font-sans py-4">
+                    No client notes yet — be the first to share your impressions!
+                  </p>
+                ) : (
+                  reviewsList.map((rev) => (
+                    <div key={rev.id} className="p-5 bg-white rounded-3xl border border-mocha-200/80 shadow-2xs space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-serif font-bold text-sm text-mocha-900">{rev.user}</span>
+                        <span className="text-[10px] font-mono text-mocha-400 uppercase">{rev.date}</span>
+                      </div>
+                      <StarRating rating={rev.rating} size="xs" />
+                      <p className="text-xs text-mocha-700 leading-relaxed font-sans">{rev.comment}</p>
                     </div>
-                    <StarRating rating={rev.rating} size="xs" />
-                    <p className="text-xs text-mocha-700 leading-relaxed font-sans">{rev.comment}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
 
               {/* Add Review Controlled Form */}

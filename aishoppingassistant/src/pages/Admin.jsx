@@ -1,57 +1,40 @@
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useProducts } from '../context/ProductContext';
 import { useAuth } from '../context/AuthContext';
 import { useNotification } from '../context/NotificationContext';
 import { formatPrice, formatDate } from '../utils/formatters';
-import { uploadProductImageAPI, listUploadedFilesAPI } from '../services/api';
+import { uploadProductImageAPI, listUploadedFilesAPI, getApiOrigin } from '../services/api';
+import { INITIAL_PRODUCTS } from '../data/products';
 import AiInsightsTab from '../components/admin/AiInsightsTab';
 import {
   PackagePlus,
   Boxes,
-  TrendingUp,
   DollarSign,
   Truck,
   CheckCircle2,
   Trash2,
   ExternalLink,
-  ShieldAlert,
   Sparkles,
   ArrowRight,
-  Eye,
   Plus,
   Minus,
   Upload,
-  ImagePlus,
   FileImage,
   X,
   CloudUpload,
-  Copy
+  Copy,
+  Pencil
 } from 'lucide-react';
 
+const INITIAL_PRODUCT_IDS = new Set(INITIAL_PRODUCTS.map((p) => Number(p.id)));
+
 export default function Admin() {
-  const { products, masterProducts, registerProduct, updateProduct, deleteProduct } = useProducts();
-  const { orders, updateOrderStatus, refreshOrders, isAdmin, adminUser, adminLogout } = useAuth();
+  const { masterProducts, registerProduct, updateProduct, deleteProduct } = useProducts();
+  const { orders, updateOrderStatus, refreshOrders, isAdmin, adminLogout } = useAuth();
   const { showToast } = useNotification();
   const navigate = useNavigate();
-
-  // Enforce Authorization: Admin clearance required
-  React.useEffect(() => {
-    if (!isAdmin) {
-      showToast('Restricted Area: Administrator credentials required.', 'warning');
-      navigate('/admin/login');
-    }
-  }, [isAdmin, navigate, showToast]);
-
-  React.useEffect(() => {
-    if (isAdmin) {
-      refreshOrders();
-    }
-  }, [isAdmin, refreshOrders]);
-
-  if (!isAdmin) {
-    return null;
-  }
+  const apiOrigin = getApiOrigin();
 
   // Controlled New Product Form State
   const [formData, setFormData] = useState({
@@ -67,6 +50,8 @@ export default function Admin() {
   });
 
   const [activeTab, setActiveTab] = useState('register'); // 'register' | 'inventory' | 'orders' | 'upload' | 'insights'
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [savingEdit, setSavingEdit] = useState(false);
 
   // ── Image Upload State ───────────────────────────────────────────────────
   const [uploadFile, setUploadFile] = useState(null);
@@ -77,6 +62,37 @@ export default function Admin() {
   const [uploadedFiles, setUploadedFiles] = useState([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef(null);
+
+  // Enforce Authorization: Admin clearance required
+  useEffect(() => {
+    if (!isAdmin) {
+      showToast('Restricted Area: Administrator credentials required.', 'warning');
+      navigate('/admin/login');
+    }
+  }, [isAdmin, navigate, showToast]);
+
+  useEffect(() => {
+    if (isAdmin) {
+      refreshOrders();
+    }
+  }, [isAdmin, refreshOrders]);
+
+  useEffect(() => {
+    if (!isAdmin || activeTab !== 'upload') return;
+    let active = true;
+    listUploadedFilesAPI()
+      .then((res) => {
+        if (active && res?.success && Array.isArray(res.data)) {
+          setUploadedFiles(res.data);
+        }
+      })
+      .catch(() => {
+        // Keep session-uploaded files when server is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, activeTab]);
 
   const handleFileSelect = (file) => {
     if (!file) return;
@@ -127,7 +143,7 @@ export default function Admin() {
   };
 
   const handleCopyUrl = (url) => {
-    navigator.clipboard.writeText(`http://localhost:5000${url}`);
+    navigator.clipboard.writeText(`${apiOrigin}${url}`);
     showToast('Image URL copied to clipboard!', 'success');
   };
 
@@ -140,11 +156,17 @@ export default function Admin() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  if (!isAdmin) {
+    return null;
+  }
+
   // Calculations for Admin Analytics Dashboard
-  const totalRevenue = orders.reduce((acc, ord) => acc + ord.totalAmount, 0);
+  const totalRevenue = orders.reduce((acc, ord) => acc + Number(ord.totalAmount || 0), 0);
   const totalOrdersCount = orders.length;
   const totalProductsCount = masterProducts.length;
-  const customProductsCount = masterProducts.filter(p => p.isCustomProduct || p.id > 12).length;
+  const customProductsCount = masterProducts.filter(
+    (p) => p.isCustomProduct || !INITIAL_PRODUCT_IDS.has(Number(p.id))
+  ).length;
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -169,11 +191,13 @@ export default function Admin() {
       .map(f => f.trim())
       .filter(Boolean);
 
-    const created = await registerProduct({
+    await registerProduct({
       name: formData.name,
       category: formData.category,
       price: Number(formData.price),
-      originalPrice: formData.originalPrice ? Number(formData.originalPrice) : Number(formData.price) * 1.3,
+      originalPrice: formData.originalPrice
+        ? Number(formData.originalPrice)
+        : Math.round(Number(formData.price) * 1.3),
       stockCount: Number(formData.stockCount) || 20,
       badge: formData.badge,
       image: formData.image,
@@ -195,6 +219,31 @@ export default function Admin() {
     });
 
     setActiveTab('inventory');
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!editingProduct) return;
+    if (!editingProduct.name.trim() || Number(editingProduct.price) < 0) {
+      showToast('Please provide a valid product name and price.', 'warning');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      await updateProduct(editingProduct.id, {
+        name: editingProduct.name.trim(),
+        category: editingProduct.category,
+        price: Number(editingProduct.price),
+        originalPrice: editingProduct.originalPrice ? Number(editingProduct.originalPrice) : undefined,
+        stockCount: Math.max(0, Number(editingProduct.stockCount) || 0),
+        badge: editingProduct.badge || '',
+        image: editingProduct.image || '/images/placeholder.jpg',
+        description: editingProduct.description || '',
+      });
+      setEditingProduct(null);
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const PRESET_IMAGES = [
@@ -289,7 +338,7 @@ export default function Admin() {
       </div>
 
       {/* Tabs: Register Product vs. Inventory vs. Orders vs. Upload */}
-      <div className="border-b border-mocha-200 flex flex-wrap gap-6 text-xs font-mono uppercase tracking-wider">
+      <div className="border-b border-mocha-200 flex items-center gap-4 sm:gap-6 overflow-x-auto text-xs font-mono uppercase tracking-wider">
         <button
           onClick={() => setActiveTab('register')}
           className={`pb-3.5 font-bold transition-all relative ${
@@ -636,15 +685,25 @@ export default function Admin() {
                     <td className="p-4">
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => updateProduct(p.id, { stockCount: Math.max(0, (p.stockCount || 10) - 1) })}
+                          onClick={() =>
+                            updateProduct(p.id, {
+                              stockCount: Math.max(0, Number(p.stockCount ?? 0) - 1),
+                            })
+                          }
                           className="p-1 rounded-lg border border-mocha-300 hover:bg-mocha-100"
                           title="Decrease stock"
                         >
                           <Minus className="w-3 h-3" />
                         </button>
-                        <span className="font-mono font-bold text-xs">{p.stockCount || 20}</span>
+                        <span className="font-mono font-bold text-xs min-w-[2ch] text-center">
+                          {p.stockCount ?? 0}
+                        </span>
                         <button
-                          onClick={() => updateProduct(p.id, { stockCount: (p.stockCount || 10) + 1 })}
+                          onClick={() =>
+                            updateProduct(p.id, {
+                              stockCount: Number(p.stockCount ?? 0) + 1,
+                            })
+                          }
                           className="p-1 rounded-lg border border-mocha-300 hover:bg-mocha-100"
                           title="Increase stock"
                         >
@@ -652,7 +711,28 @@ export default function Admin() {
                         </button>
                       </div>
                     </td>
-                    <td className="p-4 text-right space-x-2">
+                    <td className="p-4 text-right whitespace-nowrap space-x-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingProduct({
+                            id: p.id,
+                            name: p.name || '',
+                            category: p.category || 'Fashion',
+                            price: String(p.price ?? ''),
+                            originalPrice: p.originalPrice != null ? String(p.originalPrice) : '',
+                            stockCount: String(p.stockCount ?? 0),
+                            badge: p.badge || '',
+                            image: p.image || '',
+                            description: p.description || '',
+                          })
+                        }
+                        className="inline-flex p-2 rounded-xl text-mocha-600 hover:text-mocha-950 hover:bg-mocha-100"
+                        title="Edit product"
+                        aria-label={`Edit ${p.name}`}
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                       <Link
                         to={`/product/${p.id}`}
                         className="inline-flex p-2 rounded-xl text-mocha-600 hover:text-blush-700 hover:bg-mocha-100"
@@ -664,6 +744,7 @@ export default function Admin() {
                         onClick={() => deleteProduct(p.id)}
                         className="p-2 rounded-xl text-mocha-400 hover:text-rose-600 hover:bg-rose-50"
                         title="Delete product"
+                        aria-label={`Delete ${p.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -835,7 +916,7 @@ export default function Admin() {
                 </div>
                 <div className="flex items-center gap-2 bg-white rounded-xl p-2 border border-emerald-200">
                   <code className="text-[10px] text-mocha-700 flex-1 truncate font-mono">
-                    http://localhost:5000{uploadResult.url}
+                    {apiOrigin}{uploadResult.url}
                   </code>
                   <button
                     onClick={() => handleCopyUrl(uploadResult.url)}
@@ -900,14 +981,16 @@ export default function Admin() {
             ) : (
               <div className="grid grid-cols-2 gap-3">
                 {uploadedFiles.map((file, idx) => (
-                  <div key={idx} className="rounded-2xl overflow-hidden border border-mocha-200 group relative">
+                  <div key={file.filename || idx} className="rounded-2xl overflow-hidden border border-mocha-200 group relative">
                     <img
-                      src={`http://localhost:5000${file.url}`}
-                      alt={file.originalName}
+                      src={`${apiOrigin}${file.url}`}
+                      alt={file.originalName || file.filename}
                       className="w-full h-32 object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="p-2 bg-white">
-                      <p className="text-[10px] font-mono text-mocha-700 truncate font-bold">{file.originalName}</p>
+                      <p className="text-[10px] font-mono text-mocha-700 truncate font-bold">
+                        {file.originalName || file.filename}
+                      </p>
                       <p className="text-[9px] font-mono text-mocha-400">{(file.size / 1024).toFixed(1)} KB</p>
                     </div>
                     <button
@@ -927,6 +1010,139 @@ export default function Admin() {
 
       {/* TAB 5: AI Insights */}
       {activeTab === 'insights' && <AiInsightsTab />}
+
+      {/* Edit Product Modal */}
+      {editingProduct && (
+        <div className="fixed inset-0 z-50 bg-mocha-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveEdit}
+            className="bg-white rounded-3xl border border-mocha-200 p-6 sm:p-8 max-w-lg w-full max-h-[90vh] overflow-y-auto space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-mocha-100">
+              <h3 className="font-serif text-2xl text-mocha-950">Edit Product</h3>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="p-1.5 rounded-full hover:bg-mocha-100 text-mocha-500"
+                aria-label="Close edit modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingProduct.name}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, name: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] focus:outline-none focus:border-blush-500"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Category
+                </label>
+                <select
+                  value={editingProduct.category}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, category: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] font-mono"
+                >
+                  <option value="Fashion">Fashion & Lifestyle</option>
+                  <option value="Skincare">Skincare & Beauty</option>
+                  <option value="Electronics">Electronics & Tech</option>
+                  <option value="Home">Home & Living</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Badge
+                </label>
+                <input
+                  type="text"
+                  value={editingProduct.badge}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, badge: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Price (₹) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  value={editingProduct.price}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, price: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Stock Count
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editingProduct.stockCount}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, stockCount: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Image URL
+                </label>
+                <input
+                  type="text"
+                  value={editingProduct.image}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, image: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2] font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block font-mono uppercase tracking-wider text-mocha-600 mb-1 font-bold">
+                  Description
+                </label>
+                <textarea
+                  rows="3"
+                  value={editingProduct.description}
+                  onChange={(e) => setEditingProduct((prev) => ({ ...prev, description: e.target.value }))}
+                  className="w-full p-2.5 rounded-2xl border border-mocha-200 bg-[#FAF7F2]"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="px-5 py-2.5 rounded-full border border-mocha-300 text-mocha-700 text-xs font-mono uppercase tracking-wider"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="px-6 py-2.5 rounded-full bg-mocha-900 hover:bg-blush-600 disabled:opacity-50 text-[#FAF7F2] text-xs font-mono uppercase tracking-wider font-semibold"
+              >
+                {savingEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

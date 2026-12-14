@@ -11,6 +11,7 @@ export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState('');
 
@@ -22,11 +23,11 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const ok = await login(email, password);
-      if (ok) {
-        navigate(destination);
+      const result = await login(email, password);
+      if (result?.success) {
+        navigate(destination, { replace: true });
       } else {
-        setApiError('Invalid credentials. Please try again.');
+        setApiError(result?.message || 'Invalid credentials. Please try again.');
       }
     } finally {
       setLoading(false);
@@ -94,10 +95,24 @@ export default function Login() {
               <label className="block text-[11px] font-mono uppercase tracking-wider text-mocha-600">
                 Password
               </label>
-              <span className="text-[10px] font-mono uppercase tracking-wider text-blush-700 cursor-pointer hover:underline">
+              <button
+                type="button"
+                onClick={() => setShowForgotHelp((prev) => !prev)}
+                className="text-[10px] font-mono uppercase tracking-wider text-blush-700 cursor-pointer hover:underline"
+              >
                 Forgot?
-              </span>
+              </button>
             </div>
+            {showForgotHelp && (
+              <div className="mb-2 rounded-2xl bg-blush-50 border border-blush-200 px-3 py-2 text-[11px] text-mocha-700 font-sans">
+                Demo account: <span className="font-mono font-semibold">demo@shopai.com</span> /{' '}
+                <span className="font-mono font-semibold">Demo@1234</span>. Or{' '}
+                <Link to="/register" className="text-blush-700 font-semibold hover:underline">
+                  create a new account
+                </Link>
+                .
+              </div>
+            )}
             <div className="relative">
               <Lock className="w-4 h-4 text-mocha-400 absolute left-3.5 top-3.5 pointer-events-none" />
               <input

@@ -9,6 +9,7 @@ import {
   fetchOrdersFromAPI,
   createOrderAPI,
   updateOrderStatusAPI,
+  classifyApiError,
 } from '../services/api';
 
 const AuthContext = createContext(null);
@@ -169,9 +170,18 @@ export function AuthProvider({ children }) {
   }, [isAuthenticated, isAdmin, refreshOrders]);
 
   useEffect(() => {
-    const handleUnauthorized = () => {
-      if (!isGuest) {
+    const handleUnauthorized = (event) => {
+      const detail = event?.detail || {};
+      const clearedAdmin = Boolean(detail.clearedAdmin);
+      const clearedUser = detail.clearedUser !== false;
+
+      if (clearedAdmin) {
+        setAdminUser(null);
+      }
+      if (clearedUser && !isGuest) {
         setCurrentUser(null);
+      }
+      if ((clearedUser && !isGuest) || clearedAdmin) {
         showToast('Your session has expired. Please log in again.', 'warning');
       }
     };
@@ -181,21 +191,49 @@ export function AuthProvider({ children }) {
   }, [showToast, isGuest]);
 
   useEffect(() => {
-    if (isGuest || !getStoredToken()) return undefined;
+    const userToken = isGuest ? null : getStoredToken();
+    const adminToken = getStoredAdminToken();
+    if (!userToken && !adminToken) return undefined;
 
     let active = true;
-    getMeAPI()
-      .then(({ user }) => {
-        if (active && user) {
-          localStorage.setItem(USER_KEY, JSON.stringify(user));
-          setCurrentUser(user);
-        }
-      })
-      .catch((error) => {
-        if (error.response?.status !== 401) {
-          console.error('[Auth] Could not verify the saved session:', error);
-        }
-      });
+
+    if (userToken) {
+      getMeAPI(userToken)
+        .then(({ user }) => {
+          if (active && user) {
+            localStorage.setItem(USER_KEY, JSON.stringify(user));
+            setCurrentUser(user);
+          }
+        })
+        .catch((error) => {
+          if (error.response?.status === 404) {
+            localStorage.removeItem(TOKEN_KEY);
+            localStorage.removeItem(USER_KEY);
+            if (active) setCurrentUser(null);
+          } else if (error.response?.status !== 401) {
+            console.error('[Auth] Could not verify the saved session:', error);
+          }
+        });
+    }
+
+    if (adminToken && adminToken !== userToken) {
+      getMeAPI(adminToken)
+        .then(({ user }) => {
+          if (active && user?.role === 'admin') {
+            localStorage.setItem(ADMIN_USER_KEY, JSON.stringify(user));
+            setAdminUser(user);
+          }
+        })
+        .catch((error) => {
+          if (error.response?.status === 404) {
+            localStorage.removeItem(ADMIN_TOKEN_KEY);
+            localStorage.removeItem(ADMIN_USER_KEY);
+            if (active) setAdminUser(null);
+          } else if (error.response?.status !== 401) {
+            console.error('[Auth] Could not verify the saved admin session:', error);
+          }
+        });
+    }
 
     return () => {
       active = false;
@@ -211,13 +249,15 @@ export function AuthProvider({ children }) {
   }, [showToast]);
 
   const login = useCallback(async (email, password) => {
-    if (!email || !password) {
-      showToast('Please enter both email and password.', 'error');
-      return false;
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail || !password) {
+      const msg = 'Please enter both email and password.';
+      showToast(msg, 'error');
+      return { success: false, code: 'VALIDATION_ERROR', unreachable: false, message: msg };
     }
 
     try {
-      const data = await loginUserAPI({ email, password });
+      const data = await loginUserAPI({ email: cleanEmail, password });
 
       if (data.success) {
         sessionStorage.removeItem(GUEST_KEY);
@@ -232,20 +272,23 @@ export function AuthProvider({ children }) {
         }
 
         showToast(`Welcome back, ${data.user.name}! ✨`, 'success');
-        return true;
+        return { success: true, user: data.user };
       }
-      return false;
+      const msg = data.message || 'Invalid credentials. Please try again.';
+      showToast(msg, 'error');
+      return { success: false, code: 'INVALID_CREDENTIALS', unreachable: false, message: msg };
     } catch (error) {
-      const message = error.response?.data?.message || 'Login failed. Please verify your credentials.';
-      showToast(message, 'error');
-      return false;
+      const classified = classifyApiError(error, 'Invalid email or password. Please try again.');
+      showToast(classified.message, 'error');
+      return { success: false, ...classified };
     }
   }, [showToast]);
 
   const register = useCallback(async (name, email, password) => {
     if (!name || !email || !password) {
-      showToast('Please complete all required fields.', 'error');
-      return false;
+      const msg = 'Please complete all required fields.';
+      showToast(msg, 'error');
+      return { success: false, code: 'VALIDATION_ERROR', unreachable: false, message: msg };
     }
 
     try {
@@ -257,30 +300,34 @@ export function AuthProvider({ children }) {
         localStorage.setItem(USER_KEY, JSON.stringify(data.user));
         setCurrentUser(data.user);
         showToast('Account created successfully! Welcome to ShopAI 🚀', 'success');
-        return true;
+        return { success: true, user: data.user };
       }
-      return false;
+      const msg = data.message || 'Registration failed. Please try again.';
+      showToast(msg, 'error');
+      return { success: false, code: 'API_ERROR', unreachable: false, message: msg };
     } catch (error) {
-      const message = error.response?.data?.message || 'Registration failed. Please try again.';
-      showToast(message, 'error');
-      return false;
+      const classified = classifyApiError(error, 'Registration failed. Please try again.');
+      showToast(classified.message, 'error');
+      return { success: false, ...classified };
     }
   }, [showToast]);
 
   const adminLogin = useCallback(async (email, password) => {
-    if (!email || !password) {
-      showToast('Please provide both administrator email and security password.', 'error');
-      return { success: false, message: 'Please enter both administrator credentials.' };
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail || !password) {
+      const msg = 'Please provide both administrator email and security password.';
+      showToast(msg, 'error');
+      return { success: false, code: 'VALIDATION_ERROR', unreachable: false, message: msg };
     }
 
     try {
-      const data = await loginUserAPI({ email, password });
+      const data = await loginUserAPI({ email: cleanEmail, password });
 
       if (data.success) {
         if (data.user.role !== 'admin') {
           const errMessage = 'Access Forbidden: Customer credentials are not authorized for Administrator Portal.';
           showToast(errMessage, 'error');
-          return { success: false, message: errMessage };
+          return { success: false, code: 'FORBIDDEN', unreachable: false, message: errMessage };
         }
 
         localStorage.setItem(ADMIN_TOKEN_KEY, data.token);
@@ -289,11 +336,13 @@ export function AuthProvider({ children }) {
         showToast(`Welcome to Atelier Merchant Portal, ${data.user.name}! ⚙️`, 'success');
         return { success: true, user: data.user };
       }
-      return { success: false, message: data.message || 'Invalid credentials.' };
+      const msg = data.message || 'Invalid credentials.';
+      showToast(msg, 'error');
+      return { success: false, code: 'INVALID_CREDENTIALS', unreachable: false, message: msg };
     } catch (error) {
-      const message = error.response?.data?.message || 'Administrator authentication failed.';
-      showToast(message, 'error');
-      return { success: false, message };
+      const classified = classifyApiError(error, 'Invalid administrator credentials. Please try again.');
+      showToast(classified.message, 'error');
+      return { success: false, ...classified };
     }
   }, [showToast]);
 
@@ -301,16 +350,26 @@ export function AuthProvider({ children }) {
     localStorage.removeItem(ADMIN_TOKEN_KEY);
     localStorage.removeItem(ADMIN_USER_KEY);
     setAdminUser(null);
+    if (currentUser?.role === 'admin') {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      setCurrentUser(null);
+    }
     showToast('Administrator logged out successfully.', 'info');
-  }, [showToast]);
+  }, [showToast, currentUser]);
 
   const logout = useCallback(() => {
     sessionStorage.removeItem(GUEST_KEY);
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    if (currentUser?.role === 'admin') {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+      localStorage.removeItem(ADMIN_USER_KEY);
+      setAdminUser(null);
+    }
     setCurrentUser(null);
     showToast('You have been logged out.', 'info');
-  }, [showToast]);
+  }, [showToast, currentUser]);
 
   const updateProfile = useCallback(async (data) => {
     let updatedUser = null;
@@ -322,7 +381,12 @@ export function AuthProvider({ children }) {
       if (res?.success && res?.user) {
         updatedUser = res.user;
       }
-    } catch {
+    } catch (error) {
+      if (error?.response) {
+        const classified = classifyApiError(error, 'Could not update profile.');
+        showToast(classified.message, 'error');
+        return false;
+      }
       // Fall back to local state update when backend is unreachable
     }
 

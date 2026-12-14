@@ -55,6 +55,25 @@ export default function Checkout() {
   const [orderSuccess, setOrderSuccess] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (currentUser && !isGuest) {
+      setShippingData((prev) => ({
+        ...prev,
+        fullName: prev.fullName || (currentUser.name !== 'Guest Explorer' ? currentUser.name : ''),
+        email: prev.email || currentUser.email || '',
+        phone: prev.phone || currentUser.phone || '',
+        street: prev.street || currentUser.address?.street || '',
+        city: prev.city || currentUser.address?.city || '',
+        state: prev.state || currentUser.address?.state || '',
+        pincode: prev.pincode || currentUser.address?.pincode || '',
+      }));
+    }
+  }, [currentUser, isGuest]);
+
+  if (isGuest || !isAuthenticated) {
+    return null;
+  }
+
   if (cartItems.length === 0 && !orderSuccess) {
     return (
       <div className="max-w-md mx-auto px-4 py-24 text-center space-y-4">
@@ -83,7 +102,8 @@ export default function Checkout() {
       return;
     }
 
-    if (!shippingData.phone.trim() || shippingData.phone.trim().length < 10) {
+    const phoneDigits = shippingData.phone.replace(/\D/g, '');
+    if (phoneDigits.length < 10) {
       showToast('Please provide a valid 10-digit mobile number.', 'warning');
       return;
     }
@@ -95,6 +115,13 @@ export default function Checkout() {
 
     setIsSubmitting(true);
 
+    const paymentMethodLabel =
+      paymentMethod === 'card'
+        ? 'Card'
+        : paymentMethod === 'cod'
+          ? 'Cash on Delivery'
+          : 'UPI';
+
     try {
       const order = await placeOrder({
         items: cartItems,
@@ -103,7 +130,7 @@ export default function Checkout() {
         discount: discountAmount,
         shippingFee,
         shippingAddress: shippingData,
-        paymentMethod: paymentMethod.toUpperCase(),
+        paymentMethod: paymentMethodLabel,
         paymentDetails: paymentMethod === 'upi' ? { upiId } : paymentMethod === 'card' ? { cardHolder: cardData.cardHolder || shippingData.fullName } : { type: 'COD' }
       });
 

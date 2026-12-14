@@ -94,16 +94,23 @@ export function CartProvider({ children }) {
   const freeShippingProgress = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
   const freeShippingRemaining = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
 
-  // Recalculate coupon discount against dynamic subtotal
+  // Validate applied coupon against dynamic subtotal outside of render
+  useEffect(() => {
+    if (!appliedCoupon) return;
+    const check = validateCoupon(appliedCoupon.code, subtotal);
+    if (!check.valid) {
+      setAppliedCoupon(null);
+      if (cartItems.length > 0) {
+        showToast(`Coupon removed: ${check.message}`, 'warning');
+      }
+    }
+  }, [appliedCoupon, subtotal, cartItems.length, showToast]);
+
   let discountAmount = 0;
   if (appliedCoupon) {
     const check = validateCoupon(appliedCoupon.code, subtotal);
     if (check.valid) {
       discountAmount = check.discount;
-    } else {
-      // Order dropped below min requirement
-      setAppliedCoupon(null);
-      showToast(`Coupon removed: ${check.message}`, 'warning');
     }
   }
 

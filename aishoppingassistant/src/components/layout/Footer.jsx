@@ -116,11 +116,11 @@ export default function Footer() {
             Categories
           </h4>
           <ul className="space-y-2.5 text-xs text-mocha-400">
-            <li><Link to="/products" className="hover:text-blush-300 transition-colors">Skincare & Daily Shields</Link></li>
-            <li><Link to="/products" className="hover:text-blush-300 transition-colors">Acoustics & Headwear</Link></li>
-            <li><Link to="/products" className="hover:text-blush-300 transition-colors">Tactile Mechanical Keyboards</Link></li>
-            <li><Link to="/products" className="hover:text-blush-300 transition-colors">Minimalist Sneakers & Tops</Link></li>
-            <li><Link to="/products" className="hover:text-blush-300 transition-colors">Smart Living & Lamps</Link></li>
+            <li><Link to="/products?category=Skincare" className="hover:text-blush-300 transition-colors">Skincare & Daily Shields</Link></li>
+            <li><Link to="/products?category=Electronics" className="hover:text-blush-300 transition-colors">Acoustics & Headwear</Link></li>
+            <li><Link to="/products?category=Electronics" className="hover:text-blush-300 transition-colors">Tactile Mechanical Keyboards</Link></li>
+            <li><Link to="/products?category=Fashion" className="hover:text-blush-300 transition-colors">Minimalist Sneakers & Tops</Link></li>
+            <li><Link to="/products?category=Home" className="hover:text-blush-300 transition-colors">Smart Living & Lamps</Link></li>
           </ul>
         </div>
 

@@ -9,6 +9,7 @@ import {
 } from '../services/api';
 
 const ProductContext = createContext(null);
+const INITIAL_PRODUCT_IDS = new Set(INITIAL_PRODUCTS.map((p) => Number(p.id)));
 
 export function ProductProvider({ children }) {
   const { triggerMobilePush, showToast } = useNotification();
@@ -60,7 +61,9 @@ export function ProductProvider({ children }) {
 
   // Sync custom products to localStorage as offline fallback
   useEffect(() => {
-    const customOnly = masterProducts.filter((p) => p.isCustomProduct || p.id > 12);
+    const customOnly = masterProducts.filter(
+      (p) => p.isCustomProduct || !INITIAL_PRODUCT_IDS.has(Number(p.id))
+    );
     localStorage.setItem('shopai_custom_products', JSON.stringify(customOnly));
   }, [masterProducts]);
 
@@ -188,17 +191,35 @@ export function ProductProvider({ children }) {
 
   // Admin function: Update existing product
   const updateProduct = async (id, updatedFields) => {
+    const normalizedFields = {
+      ...updatedFields,
+      ...(updatedFields.stockCount !== undefined
+        ? { inStock: Number(updatedFields.stockCount) > 0 }
+        : {}),
+    };
+
     setMasterProducts((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, ...updatedFields } : item))
+      prev.map((item) => (Number(item.id) === Number(id) ? { ...item, ...normalizedFields } : item))
     );
 
     try {
-      await updateProductAPI(id, updatedFields);
-    } catch {
-      // Keep optimistic local update as fallback
+      const res = await updateProductAPI(id, normalizedFields);
+      if (res?.success && res?.data) {
+        setMasterProducts((prev) =>
+          prev.map((item) => (Number(item.id) === Number(id) ? { ...item, ...res.data } : item))
+        );
+      }
+      showToast('Product details updated in catalog.', 'success');
+      return { success: true };
+    } catch (err) {
+      const msg = err?.response?.data?.message;
+      if (msg) {
+        showToast(msg, 'error');
+        return { success: false, message: msg };
+      }
+      showToast('Product details updated locally (offline mode).', 'success');
+      return { success: true };
     }
-
-    showToast('Product details updated in catalog.', 'success');
   };
 
   // Admin function: Delete product
